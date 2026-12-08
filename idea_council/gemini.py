@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from .claude_code import render_messages
-from .gpt import is_gpt
+from .guest import is_guest
 from .llm import Completion
 
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
@@ -173,16 +173,16 @@ class GeminiClient:
 
 
 class RoutedClient:
-    """Send ``gemini*`` ids to Gemini, GPT ids to the GPT endpoint and everything else to the Claude backend.
+    """Send ``gemini*`` ids to Gemini, the guest's ids to its endpoint and everything else to the Claude backend.
 
-    ``gemini`` or ``gpt`` may be None when that member is not seated; a call for it then comes back as
+    ``gemini`` or ``guest`` may be None when that member is not seated; a call for it then comes back as
     an error instead of going to Claude under the wrong name.
     """
 
-    def __init__(self, claude: Any, gemini: Any = None, gpt: Any = None) -> None:
+    def __init__(self, claude: Any, gemini: Any = None, guest: Any = None) -> None:
         self.claude = claude
         self.gemini = gemini
-        self.gpt = gpt
+        self.guest = guest
 
     async def complete(
         self,
@@ -193,8 +193,8 @@ class RoutedClient:
     ) -> Completion:
         if is_gemini(model):
             backend, name = self.gemini, "Gemini"
-        elif is_gpt(model):
-            backend, name = self.gpt, "GPT"
+        elif is_guest(model) or model in getattr(self.guest, "models", ()):  # the client's own list counts too
+            backend, name = self.guest, "The guest member"
         else:
             backend, name = self.claude, "Claude"
         if backend is None:

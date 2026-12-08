@@ -16,11 +16,11 @@ model with environment variables.
 The ``mixed`` backend seats two Gemini models (large and small) next to the
 four Claude members, so the council mixes vendors as well as sizes. Gemini is reached through the Antigravity
 CLI (``AGY_OAUTH_TOKEN_B64``, as in the Miner repo) or the Gemini API
-(``GEMINI_API_KEY``). It also seats one GPT member when a key for it is set:
-OpenAI's open-weight gpt-oss-120b on Groq's free plan (``GROQ_API_KEY``, see
-:mod:`idea_council.gpt`), unless ``--no-gpt`` keeps a private question away
-from it. The chairman and verifier stay Claude. The CLI picks this backend by
-default when a Gemini or GPT credential is set.
+(``GEMINI_API_KEY``). It also seats one guest member from a third vendor when
+a key for a free endpoint is set: Kimi K3.1 Pro on NVIDIA's API catalog
+(``NVIDIA_API_KEY``, see :mod:`idea_council.guest`), unless ``--no-guest``
+keeps a private question away from it. The chairman and verifier stay Claude.
+The CLI picks this backend by default when a Gemini or guest credential is set.
 """
 
 from __future__ import annotations
@@ -53,14 +53,42 @@ def gemini_models() -> tuple[str, ...]:
     return _split(os.environ.get("GEMINI_MODELS")) or GEMINI_MODELS
 
 
-#: GPT member: OpenAI's open-weight model on Groq's free plan (checked 2026-12-08: a production model
-#: in Groq's list). No current GPT is free through an API: GitHub Models was retired on 2026-07-30
-#: and OpenRouter lists no free OpenAI model. See :mod:`idea_council.gpt`.
-GPT_MODELS: tuple[str, ...] = ("openai/gpt-oss-120b",)
+#: Free endpoints for the guest member: (base URL, key variable, models). The first model is the
+#: seated member; the others stand in, in this order, when it fails (the free endpoint is often
+#: overloaded). Checked 2026-12-08:
+#: * NVIDIA's API catalog lists Kimi K3.1 Pro, the strongest open-weight model on the Artificial
+#:   Analysis index (47; GPT-6 Luna 28), plus MiniMax M3.1 Flash (29) and Mistral Large 4 (26).
+#: * Groq's free plan has OpenAI's gpt-oss-120b (4 on the same index): steady, but weak.
+#: No current GPT is free through an API: GitHub Models was retired on 2026-07-30 and OpenRouter
+#: lists no free OpenAI model. See :mod:`idea_council.guest`.
+GUEST_PROVIDERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "https://integrate.api.nvidia.com/v1",
+        "NVIDIA_API_KEY",
+        ("moonshotai/kimi-k3.1-pro", "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b"),
+    ),
+    ("https://api.groq.com/openai/v1", "GROQ_API_KEY", ("openai/gpt-oss-120b",)),
+)
 
 
-def gpt_models() -> tuple[str, ...]:
-    return _split(os.environ.get("GPT_MODELS")) or GPT_MODELS
+def guest_base_url() -> str:
+    """``GUEST_BASE_URL``, or the first free endpoint whose key is set (NVIDIA's when none is)."""
+    custom = (os.environ.get("GUEST_BASE_URL") or "").strip().rstrip("/")
+    if custom:
+        return custom
+    for base, key_var, _ in GUEST_PROVIDERS:
+        if (os.environ.get(key_var) or "").strip():
+            return base
+    return GUEST_PROVIDERS[0][0]
+
+
+def guest_models() -> tuple[str, ...]:
+    """The guest member's model and its stand-ins: ``GUEST_MODELS``, or the endpoint's own list."""
+    picked = _split(os.environ.get("GUEST_MODELS"))
+    if picked:
+        return tuple(dict.fromkeys(picked))
+    base = guest_base_url()
+    return next((models for url, _, models in GUEST_PROVIDERS if url == base), ())
 
 
 BACKENDS: tuple[str, ...] = ("claude-code", "mixed", "openrouter")
@@ -105,17 +133,18 @@ class CouncilConfig:
         return tuple(dict.fromkeys((*self.members, self.chairman, self.verifier)))
 
     @classmethod
-    def from_env(cls, backend: str = DEFAULT_BACKEND, *, gemini: bool = True, gpt: bool = False) -> CouncilConfig:
+    def from_env(cls, backend: str = DEFAULT_BACKEND, *, gemini: bool = True, guest: bool = False) -> CouncilConfig:
         """Read overrides from the environment; the default line-up depends on the backend.
 
-        ``gemini`` and ``gpt`` say which outside members the ``mixed`` backend seats next to Claude.
+        ``gemini`` and ``guest`` say which outside members the ``mixed`` backend seats next to Claude.
+        The guest is one member (the first of :func:`guest_models`); the rest only stand in for it.
         """
         if backend not in BACKENDS:
             raise ValueError(f"unknown backend {backend!r}; use one of {', '.join(BACKENDS)}")
         if backend == "openrouter":
             members, chairman, verifier = OPENROUTER_MEMBERS, OPENROUTER_CHAIRMAN, OPENROUTER_VERIFIER
         elif backend == "mixed":
-            outside = (*(gemini_models() if gemini else ()), *(gpt_models() if gpt else ()))
+            outside = (*(gemini_models() if gemini else ()), *(guest_models()[:1] if guest else ()))
             members, chairman, verifier = (*CLAUDE_MEMBERS, *outside), CLAUDE_CHAIRMAN, CLAUDE_VERIFIER
         else:
             members, chairman, verifier = CLAUDE_MEMBERS, CLAUDE_CHAIRMAN, CLAUDE_VERIFIER
