@@ -46,7 +46,8 @@ def to_markdown(result: CouncilResult) -> str:
         lines.append(f"{i}. {_role(s.role)} ({s.member}): {rank}, {s.rankings_count}회 평가")
     lines += ["", "## 위원 답변", ""]
     for a in result.answers:
-        lines += [f"### {_role(a.role)} ({a.member})", "", a.text if a.ok else f"(실패: {a.error})", ""]
+        who = f"{a.member}, 대신 답함: {a.served_by}" if a.served_by else a.member
+        lines += [f"### {_role(a.role)} ({who})", "", a.text if a.ok else f"(실패: {a.error})", ""]
     return "\n".join(lines)
 
 

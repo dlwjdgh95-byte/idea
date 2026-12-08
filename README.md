@@ -64,7 +64,7 @@ idea-council "이 아이디어의 가장 약한 고리는?" --context-file card.
 
 결과는 `runs/`에 markdown, JSON, Notion 행 payload(`*.notion.json`, 아이디어 허브의 주장·근거 DB와 연결 DB 속성 이름)로 저장됩니다.
 
-환경 변수: `COUNCIL_BACKEND`(`claude-code`·`mixed`·`openrouter`, Gemini 자격이 있으면 `mixed`가 기본), `COUNCIL_MODELS`(쉼표 구분), `CHAIRMAN_MODEL`, `VERIFIER_MODEL`, `COUNCIL_ROLES`, `COUNCIL_ROTATE_ROLES=0`, `COUNCIL_MAX_CLAIMS`, `COUNCIL_SEED`, `CLAUDE_BIN`, `AGY_OAUTH_TOKEN_B64`, `AGY_BIN`, `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`), `GEMINI_MODELS`(쉼표 구분).
+환경 변수: `COUNCIL_BACKEND`(`claude-code`·`mixed`·`openrouter`, Gemini나 초청 위원 자격이 있으면 `mixed`가 기본), `COUNCIL_MODELS`(쉼표 구분), `CHAIRMAN_MODEL`, `VERIFIER_MODEL`, `COUNCIL_ROLES`, `COUNCIL_ROTATE_ROLES=0`, `COUNCIL_MAX_CLAIMS`, `COUNCIL_SEED`, `CLAUDE_BIN`, `AGY_OAUTH_TOKEN_B64`, `AGY_BIN`, `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`), `GEMINI_MODELS`(쉼표 구분), `NVIDIA_API_KEY`(또는 `GROQ_API_KEY`), `GUEST_MODELS`(쉼표 구분), `GUEST_BASE_URL`, `GUEST_API_KEY`, `COUNCIL_NO_GUEST=1`.
 
 역할은 `--out` 폴더의 가장 최근 실행 JSON에서 위원별 역할을 읽어 한 칸씩 밉니다(확장자 → 비판자 → 실행가 → 연결자 → 확장자). 네 번 돌면 모든 모델이 모든 역할을 한 번씩 맡습니다. 이전 실행이 없거나 위원 구성이 바뀌면 무작위로 정합니다.
 
@@ -72,7 +72,7 @@ idea-council "이 아이디어의 가장 약한 고리는?" --context-file card.
 
 - 로컬 `claude` CLI의 로그인으로 호출합니다. 경로는 `CLAUDE_BIN`으로 바꿀 수 있습니다.
 - 기본 구성은 위원 `opus`·`sonnet`·`haiku`·`fable`(크기가 다른 모델을 한 명씩), 의장 `opus`, 검증자 `sonnet`입니다.
-- 이 이름은 Claude Code 별칭이라 각 계열의 최신 모델로 자동 연결됩니다(2026-11-21 확인: `fable`=`claude-fable-5-2`, `opus`=`claude-opus-5-5`, `sonnet`=`claude-sonnet-5-5`, `haiku`=`claude-haiku-5-5`). 크기는 fable > opus > sonnet > haiku 순입니다. 버전을 고정하려면 `COUNCIL_MODELS`에 전체 id를 넣고(위원 전체를 바꾸므로 `mixed`에서는 Gemini id도 함께), `CHAIRMAN_MODEL`·`VERIFIER_MODEL`도 전체 id로 줍니다.
+- 이 이름은 Claude Code 별칭이라 각 계열의 최신 모델로 자동 연결됩니다(2026-11-21 확인: `fable`=`claude-fable-5-2`, `opus`=`claude-opus-5-5`, `sonnet`=`claude-sonnet-5-5`, `haiku`=`claude-haiku-5-5`). 크기는 fable > opus > sonnet > haiku 순입니다. 버전을 고정하려면 `COUNCIL_MODELS`에 전체 id를 넣고(위원 전체를 바꾸므로 `mixed`에서는 Gemini·초청 위원 id도 함께), `CHAIRMAN_MODEL`·`VERIFIER_MODEL`도 전체 id로 줍니다.
 - 호출마다 단계 프롬프트를 시스템 프롬프트로 쓰고, 도구는 끕니다(검증 단계만 WebSearch·WebFetch). MCP 서버, 설정 파일, 슬래시 명령, 세션 저장도 끄고, 빈 작업 폴더에서 돌려 프로젝트 CLAUDE.md를 읽지 않습니다.
 - 한계(이 백엔드만 쓸 때): 위원이 모두 Claude 계열이라 다른 회사 모델을 섞는 다양성이 없습니다. 크기 섞기, 역할 순환, 의장 블라인드, 답 길이 맞춤으로 일부만 보완합니다. 사실 판정은 모델 투표가 아니라 외부 출처 검증으로만 합니다.
 - 네트워크: 검증 게이트는 출처 페이지와 OpenAlex를 직접 엽니다. 외부 사이트가 막힌 환경에서는 출처를 열지 못해 주장이 "근거 부족"으로 남습니다(거짓 통과는 없음).
@@ -89,9 +89,33 @@ idea-council "이 아이디어의 가장 약한 고리는?"   # Gemini 자격이
 - 실행 전에 Gemini id를 `agy models`(API 키 경로는 Gemini 모델 목록)와 대조해, 없는 id면 멈춥니다(`--skip-model-check`로 건너뜀). 목록을 못 읽으면 경고만 하고 진행합니다. 이 확인도 본 호출과 같은 빈 임시 폴더·최소 환경에서 돌립니다(`models`는 샌드박스 옵션 없이 목록만 읽음).
 - Gemini는 두 길로 부릅니다. 먼저 Antigravity CLI(`agy -p`)를 `AGY_OAUTH_TOKEN_B64` 로그인 토큰으로 씁니다(Miner 저장소 `blog/scripts/final_polish.py`와 같은 방식, API 키 불필요). 안 되면 `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`)로 Gemini API를 부릅니다.
 - `agy`는 빈 임시 폴더, `--sandbox`, 최소 환경(프록시·인증서 변수만)에서 돌려 다른 비밀값을 넘기지 않습니다.
-- 모델 이름이 `gemini`로 시작하면 Gemini로, 나머지는 `claude -p`로 보냅니다.
+- 모델 이름이 `gemini`로 시작하면 Gemini로, 초청 위원 id는 그 제공자로(아래), 나머지는 `claude -p`로 보냅니다.
 - 세션 안 `idea-council` 스킬은 `scripts/agy_ask.sh <모델> <프롬프트 파일>`로 Gemini 위원을 부릅니다(같은 최소 환경·샌드박스).
 - 역할이 4개라 위원 2명은 역할을 겹쳐 맡습니다(의장에게는 "확장자 2"처럼 보임). 순환은 그대로 한 칸씩 돕니다.
+
+#### 초청 위원 (`mixed`, 무료)
+
+```bash
+export NVIDIA_API_KEY=...    # build.nvidia.com에서 무료 발급
+idea-council "이 아이디어의 가장 약한 고리는?"            # 키가 있으면 초청 위원 1명이 자동으로 앉음
+idea-council "사적인 내용이 든 질문" --no-guest           # 초청 위원 제외
+```
+
+Claude·Gemini가 아닌 세 번째 계열의 모델을 무료 API로 한 명 앉힙니다. Gemini 자격도 있으면 Claude 4 + Gemini 2 + 초청 1, 7명이 됩니다.
+
+- 기본 위원은 NVIDIA API 카탈로그의 `moonshotai/kimi-k3.1-pro`(Kimi K3.1 Pro, 공개 가중치)입니다. 과부하로 실패하면 같은 키로 `minimaxai/minimax-m3.1-flash`, `mistralai/mistral-large-4-1t-a52b` 순서로 대신 답합니다. 모델마다 2번 시도하고 넘어가며, 키가 거절되면(401·403) 바로 멈춥니다. 대체 모델이 한 번 답하면 그 실행의 다음 호출(검토)은 그 모델부터 시작합니다. 누가 대신 답했는지는 결과 JSON의 답·검토 `served_by`와 markdown에 남습니다. 역할 순환은 자리(첫 모델 id) 기준입니다.
+- 왜 이 모델인가(2026-12-08 확인): Artificial Analysis 지능 지수 v5.0.2에서 Kimi K3.1 Pro 47(공개 가중치 1위), MiniMax M3.1 Flash 29, 유료 GPT-6 Luna 28, Mistral Large 4 26, gpt-oss-120b 4입니다([순위표](https://artificialanalysis.ai/leaderboards/models), 한 곳의 수치라 보조 지표). 세 모델 모두 NVIDIA의 모델 목록(`https://integrate.api.nvidia.com/v1/models`)에 있는 것을 직접 확인했습니다.
+- 무료 조건: NVIDIA Developer 계정의 키로 부르는 시험(trial) 서비스이고 평가·프로토타입 용도입니다. NVIDIA는 한도를 공식 수치로 밝히지 않으며(분당 40회 안팎이라는 보고가 많음), 2026-11~12월 포럼에 Kimi K3.1 Pro가 과부하로 간헐적으로 실패한다는 글이 있습니다. 그래서 대체 모델을 둡니다.
+- 다른 무료 길(같은 날 확인): Groq 무료 플랜의 `openai/gpt-oss-120b`는 안정적이지만 약합니다(`GROQ_API_KEY`만 있으면 이쪽을 씁니다. 분당 30회·8,000토큰, 하루 1,000회·200,000토큰, [한도 표](https://console.groq.com/docs/rate-limits)). GitHub Models는 2026-07-30에 종료됐고([공식 문서](https://docs.github.com/en/github-models)), OpenRouter에는 무료 OpenAI 모델이 없으며, Mistral 무료 모드는 API를 쓸 수 없고, Gemini API 무료 등급은 Hydrogen뿐입니다. 최신 GPT를 무료로 부르는 API는 없습니다.
+- 한도 처리: 429는 응답의 `retry-after`만큼 기다려 다시 부릅니다. `retry-after`가 90초를 넘으면 하루 한도로 보고 기다리지 않습니다. 요청이 분당 토큰 한도보다 크면(413) 다시 부르지 않습니다. 요청 하나는 180초로 끊고 시간 초과면 같은 모델을 다시 부르지 않고 다음 모델로 넘어갑니다. 대체 모델과 대기를 합친 호출 하나의 시간 예산은 9분(요청 제한의 3배)이고, 넘으면 거기서 끝냅니다. 카운슬 한 번에 초청 위원 호출은 2번(전개, 검토)이므로 최악의 경우 18분까지 기다릴 수 있습니다. 한 번에 하나씩 보냅니다. 초청 위원이 끝내 실패해도 카운슬은 나머지 위원으로 끝까지 갑니다.
+- 보내는 곳: 질문과 맥락이 NVIDIA(integrate.api.nvidia.com)로 전송됩니다. 시험 서비스 약관의 데이터 기록 범위는 확인하지 못했으므로, 사적인 내용은 `--no-guest`(또는 `COUNCIL_NO_GUEST=1`)로 초청 위원을 빼고 돌리십시오. 이 스위치는 어느 백엔드에서든 초청 위원 모델 id(`GUEST_MODELS` 또는 제공자 기본 목록)를 위원에서 빼고(`COUNCIL_MODELS`에 적었어도, 의장·검증자가 초청 모델이면 멈춤), 모델 목록 확인도 보내지 않으며, `scripts/guest_ask.py`도 `COUNCIL_NO_GUEST`가 켜져 있으면 아무것도 보내지 않습니다. `mixed`에서 초청 위원을 빼고 Gemini 자격도 없으면 Claude 위원만으로 돕니다. 초청 위원이 실제로 앉을 때만 참여와 전송처를 한 줄로 알립니다. Gemini 위원은 이 스위치와 무관하게 그대로 참여합니다. `openrouter` 백엔드의 다른 모델은 OpenRouter를 거치며 이 스위치와 무관합니다.
+- 키: `NVIDIA_API_KEY`는 integrate.api.nvidia.com에만, `GROQ_API_KEY`는 api.groq.com에만 보냅니다. 둘 다 있으면 NVIDIA를 씁니다. `GUEST_API_KEY`는 `GUEST_BASE_URL`로 주소를 직접 정했을 때만 쓰며, 주소 없이 이 키만 있으면 NVIDIA·Groq로 보내지 않고 경고합니다. 주소는 https만 받고(테스트용 `http://127.0.0.1`·`localhost`만 예외), 리다이렉트는 따라가지 않습니다. 키 앞뒤 공백은 떼고, 공백·한글 등이 섞인 키는 보내기 전에 거절하며, 오류 문구에 키가 있으면 자르기 전에 `***`로 가립니다.
+- 다른 제공자: OpenAI 호환 주소면 됩니다. `GUEST_BASE_URL`, `GUEST_API_KEY`, `GUEST_MODELS`(첫 모델이 위원, 나머지는 대체 순서)를 줍니다. 예를 들어 유료 OpenRouter로 최신 GPT를 앉히려면 `GUEST_BASE_URL=https://openrouter.ai/api/v1`, `GUEST_MODELS=openai/...`입니다.
+- 실행 전에 모델 id를 제공자의 모델 목록과 대조합니다. 실제로 앉은 위원이 쓸 모델이 하나도 없으면 멈추고, 일부만 없으면 경고하고 진행합니다(`--skip-model-check`로 건너뜀). 목록을 못 읽으면 경고만 합니다.
+- `GUEST_MODELS`(또는 제공자 기본 목록)에 있는 id만 초청 위원 제공자로 보냅니다. 초청 위원은 웹 검색을 하지 않고, 검증 게이트는 Claude 검증자가 맡습니다.
+- 세션 안 `idea-council` 스킬은 `python3 scripts/guest_ask.py <프롬프트 파일>`로 초청 위원을 부릅니다(표준 라이브러리만 써서 다른 프로젝트 세션에서도 설치 없이 돕니다). 같은 순서로 대체 모델을 시도하고, 표준 오류의 마지막 줄 `guest: answered by <모델>`로 누가 답했는지 알립니다. 스크립트 전체 실행도 9분에서 끊습니다. `python3 scripts/guest_ask.py --models`는 키로 쓸 수 있는 모델 id를 보여 줍니다.
+- 알려진 한계: `COUNCIL_MODELS`에 초청 위원과 그 대체 모델을 함께 앉히면 위원이 실패할 때 같은 대체 모델이 두 자리에 답할 수 있고, `GUEST_MODELS`에 Claude 별칭(`sonnet` 등)을 넣으면 그 이름이 초청 제공자로 갑니다. 둘 다 그렇게 설정하지 마십시오.
+- 확인하지 못한 것: 실제 NVIDIA 호출(키가 없음). 요청·응답 형식은 OpenAI 호환 규격과 가짜 서버 테스트로 맞췄습니다. 응답 길이 기본값이 짧아 답이 잘리는지, 큰 모델의 응답 시간이 180초 안에 드는지는 키가 생기면 실제로 재야 합니다.
 
 #### OpenRouter 백엔드 (선택)
 

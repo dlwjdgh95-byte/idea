@@ -41,6 +41,7 @@ class MemberAnswer:
     text: str
     claims: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
+    served_by: str | None = None  # the stand-in model that answered, when the member's own model failed
 
     @property
     def ok(self) -> bool:
@@ -54,6 +55,7 @@ class ReviewRecord:
     review: Review
     raw: str = ""
     error: str | None = None
+    served_by: str | None = None  # the stand-in model that wrote the review, when the reviewer's own model failed
 
 
 @dataclass
@@ -234,7 +236,8 @@ class Council:
             completion = await self.llm.complete(member, stage1_messages(question, context, role, other_ideas))
             data = last_json_block(completion.text) or {}
             claims = [c for c in as_list(data.get("claims")) if isinstance(c, dict) and isinstance(c.get("text"), str)]
-            return MemberAnswer(member, role, strip_json_blocks(completion.text), claims, completion.error)
+            stand_in = completion.model if completion.ok and completion.model != member else None
+            return MemberAnswer(member, role, strip_json_blocks(completion.text), claims, completion.error, stand_in)
 
         results = await asyncio.gather(*(ask(m, r) for m, r in assignment), return_exceptions=True)
         return [
@@ -259,6 +262,7 @@ class Council:
                 review=parse_review(completion.text, labels),
                 raw=completion.text,
                 error=completion.error,
+                served_by=completion.model if completion.ok and completion.model != reviewer.member else None,
             )
 
         if len(valid) < 2:
