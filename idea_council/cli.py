@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -19,11 +20,13 @@ from .export import notion_claim_rows, notion_link_rows, to_json, to_markdown
 from .gemini import (
     AgyClient,
     RoutedClient,
+    find_agy,
     gemini_available,
     gemini_client,
     missing_agy_models,
     missing_gemini_models,
 )
+from .gpt import GptClient, gpt_available, is_gpt, missing_gpt_models
 from .llm import LLM, OpenRouterClient, missing_models
 
 
@@ -52,17 +55,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--idea-url", help="Notion 아이디어 페이지 URL(행 payload에 넣음)")
     parser.add_argument("--out", default="runs", help="결과 저장 폴더")
     parser.add_argument("--no-verify", action="store_true", help="사실 검증 게이트를 건너뜀")
-    parser.add_argument("--skip-model-check", action="store_true", help="OpenRouter·Gemini 모델 목록 확인을 건너뜀")
+    parser.add_argument("--skip-model-check", action="store_true", help="OpenRouter·Gemini·GPT 모델 목록 확인을 건너뜀")
+    parser.add_argument(
+        "--no-gpt",
+        action="store_true",
+        default=os.environ.get("COUNCIL_NO_GPT", "0") not in ("", "0"),
+        help=(
+            "GPT 위원을 빼고 돌림(질문·맥락이 GPT 제공자에게 가지 않음). 사적인 내용일 때 씁니다. 어느 백엔드에서든 "
+            "GPT 모델(openai/…, gpt-…, GPT_MODELS)을 위원에서 뺍니다. COUNCIL_NO_GPT=1과 같음"
+        ),
+    )
     parser.add_argument(
         "--backend",
         choices=BACKENDS,
-        default=os.environ.get("COUNCIL_BACKEND") or ("mixed" if gemini_available() else DEFAULT_BACKEND),
+        default=os.environ.get("COUNCIL_BACKEND") or None,
         help=(
-            "claude-code(로컬 claude CLI, 키 불필요), mixed(Claude 4명 + Gemini 2명, AGY_OAUTH_TOKEN_B64 또는 "
-            "GEMINI_API_KEY가 있으면 기본), openrouter(여러 회사 모델, 키 필요)"
+            "claude-code(로컬 claude CLI, 키 불필요), mixed(Claude 4명 + Gemini 2명 + GPT 1명 중 자격이 있는 위원. "
+            "AGY_OAUTH_TOKEN_B64·GEMINI_API_KEY·GROQ_API_KEY(또는 GPT_API_KEY) 중 하나가 있으면 기본), "
+            "openrouter(여러 회사 모델, 키 필요)"
         ),
     )
     args = parser.parse_args(argv)
+    use_gemini = gemini_available()
+    use_gpt = gpt_available() and not args.no_gpt
+    if args.backend is None:
+        args.backend = "mixed" if use_gemini or use_gpt else DEFAULT_BACKEND
+    elif args.backend == "mixed" and not use_gemini:
+        # Asked for by name: an agy that is already signed in counts without the token variable. With no
+        # GPT credential either, go for Gemini anyway so the error below says which credential is missing.
+        # (When --no-gpt is what removed the only outside member, the run goes on with Claude alone.)
+        use_gemini = find_agy(setup=False) is not None or not gpt_available()
 
     try:
         context = _read(args.context_file)
@@ -71,10 +93,22 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"파일을 읽지 못했습니다: {exc}\n")
         return 2
     try:
-        config = CouncilConfig.from_env(args.backend)
+        config = CouncilConfig.from_env(args.backend, gemini=use_gemini, gpt=use_gpt)
+        if args.no_gpt:
+            # Whatever the backend or COUNCIL_MODELS says, no GPT model may get the question.
+            if is_gpt(config.chairman) or is_gpt(config.verifier):
+                raise ValueError("--no-gpt인데 의장이나 검증자가 GPT 모델입니다. CHAIRMAN_MODEL·VERIFIER_MODEL을 바꾸십시오")
+            kept = tuple(m for m in config.members if not is_gpt(m))
+            if kept != config.members:
+                sys.stderr.write(
+                    "--no-gpt: GPT 위원을 뺐습니다: " + ", ".join(m for m in config.members if is_gpt(m)) + "\n"
+                )
+                config = dataclasses.replace(config, members=kept)
     except ValueError as exc:
         sys.stderr.write(f"설정 오류: {exc}\n")
         return 2
+    # No GPT call will be made unless a GPT model is actually seated (COUNCIL_MODELS can drop it).
+    use_gpt = use_gpt and any(is_gpt(m) for m in config.all_models())
     if args.backend == "openrouter" and not args.skip_model_check:
         try:
             missing = asyncio.run(missing_models(config.all_models()))
@@ -87,13 +121,18 @@ def main(argv: list[str] | None = None) -> int:
                     + "\nCOUNCIL_MODELS, CHAIRMAN_MODEL, VERIFIER_MODEL 환경 변수로 바꾸십시오.\n"
                 )
                 return 2
-    gemini = None
+    gemini = gpt = None
     if args.backend == "mixed":
         try:
-            gemini = gemini_client(timeout_s=max(config.timeout_s, 300.0))
+            if use_gemini:
+                gemini = gemini_client(timeout_s=max(config.timeout_s, 300.0))
+            if use_gpt:
+                gpt = GptClient(timeout_s=config.timeout_s)
         except RuntimeError as exc:
             sys.stderr.write(f"{exc}\n")
             return 2
+        if gemini is None and gpt is None:
+            sys.stderr.write("외부 위원이 없어 Claude 위원만으로 돌립니다.\n")
     if gemini is not None and not args.skip_model_check:
         where = "agy" if isinstance(gemini, AgyClient) else "Gemini API"
         try:
@@ -110,12 +149,29 @@ def main(argv: list[str] | None = None) -> int:
                     + "\nGEMINI_MODELS 환경 변수로 바꾸십시오.\n"
                 )
                 return 2
+    if gpt is not None and not args.skip_model_check:
+        try:
+            missing = asyncio.run(missing_gpt_models(config.all_models(), gpt.api_key, gpt.base_url))
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            detail = str(exc).replace(gpt.api_key, "***")
+            sys.stderr.write(f"경고: GPT 모델 목록({gpt.host})을 확인하지 못했습니다({detail}). 그대로 진행합니다.\n")
+        else:
+            if missing:
+                sys.stderr.write(
+                    f"{gpt.host}에 없는 모델입니다: " + ", ".join(missing)
+                    + "\nGPT_MODELS 환경 변수로 바꾸십시오.\n"
+                )
+                return 2
+    if gpt is not None:
+        sys.stderr.write(
+            f"GPT 위원이 참여합니다. 질문과 맥락이 {gpt.host}로 전송됩니다. 사적인 내용이면 --no-gpt로 돌리십시오.\n"
+        )
     llm: LLM
     try:
         if args.backend == "claude-code":
             llm = ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0))
         elif args.backend == "mixed":
-            llm = RoutedClient(ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0)), gemini)
+            llm = RoutedClient(ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0)), gemini, gpt)
         else:
             llm = OpenRouterClient(
                 timeout_s=config.timeout_s,

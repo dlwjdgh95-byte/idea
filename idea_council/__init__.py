@@ -5,6 +5,7 @@ from .confidence import Evidence, Verdict, assess
 from .config import CouncilConfig
 from .council import Council, CouncilResult
 from .gemini import AgyClient, GeminiClient, RoutedClient
+from .gpt import GptClient
 from .verify import ClaimCheck, Verifier
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "CouncilResult",
     "Evidence",
     "GeminiClient",
+    "GptClient",
     "RoutedClient",
     "Verdict",
     "Verifier",

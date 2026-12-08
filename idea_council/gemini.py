@@ -26,6 +26,7 @@ from typing import Any
 import httpx
 
 from .claude_code import render_messages
+from .gpt import is_gpt
 from .llm import Completion
 
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
@@ -172,11 +173,16 @@ class GeminiClient:
 
 
 class RoutedClient:
-    """Send ``gemini*`` model ids to Gemini and everything else to the Claude backend."""
+    """Send ``gemini*`` ids to Gemini, GPT ids to the GPT endpoint and everything else to the Claude backend.
 
-    def __init__(self, claude: Any, gemini: Any) -> None:
+    ``gemini`` or ``gpt`` may be None when that member is not seated; a call for it then comes back as
+    an error instead of going to Claude under the wrong name.
+    """
+
+    def __init__(self, claude: Any, gemini: Any = None, gpt: Any = None) -> None:
         self.claude = claude
         self.gemini = gemini
+        self.gpt = gpt
 
     async def complete(
         self,
@@ -185,7 +191,14 @@ class RoutedClient:
         *,
         web_search: bool = False,
     ) -> Completion:
-        backend = self.gemini if is_gemini(model) else self.claude
+        if is_gemini(model):
+            backend, name = self.gemini, "Gemini"
+        elif is_gpt(model):
+            backend, name = self.gpt, "GPT"
+        else:
+            backend, name = self.claude, "Claude"
+        if backend is None:
+            return Completion(model=model, text="", error=f"{name} is not set up for this run")
         return await backend.complete(model, messages, web_search=web_search)
 
 

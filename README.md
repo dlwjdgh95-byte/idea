@@ -64,7 +64,7 @@ idea-council "이 아이디어의 가장 약한 고리는?" --context-file card.
 
 결과는 `runs/`에 markdown, JSON, Notion 행 payload(`*.notion.json`, 아이디어 허브의 주장·근거 DB와 연결 DB 속성 이름)로 저장됩니다.
 
-환경 변수: `COUNCIL_BACKEND`(`claude-code`·`mixed`·`openrouter`, Gemini 자격이 있으면 `mixed`가 기본), `COUNCIL_MODELS`(쉼표 구분), `CHAIRMAN_MODEL`, `VERIFIER_MODEL`, `COUNCIL_ROLES`, `COUNCIL_ROTATE_ROLES=0`, `COUNCIL_MAX_CLAIMS`, `COUNCIL_SEED`, `CLAUDE_BIN`, `AGY_OAUTH_TOKEN_B64`, `AGY_BIN`, `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`), `GEMINI_MODELS`(쉼표 구분).
+환경 변수: `COUNCIL_BACKEND`(`claude-code`·`mixed`·`openrouter`, Gemini나 GPT 자격이 있으면 `mixed`가 기본), `COUNCIL_MODELS`(쉼표 구분), `CHAIRMAN_MODEL`, `VERIFIER_MODEL`, `COUNCIL_ROLES`, `COUNCIL_ROTATE_ROLES=0`, `COUNCIL_MAX_CLAIMS`, `COUNCIL_SEED`, `CLAUDE_BIN`, `AGY_OAUTH_TOKEN_B64`, `AGY_BIN`, `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`), `GEMINI_MODELS`(쉼표 구분), `GROQ_API_KEY`, `GPT_MODELS`(쉼표 구분), `GPT_BASE_URL`, `GPT_API_KEY`, `COUNCIL_NO_GPT=1`.
 
 역할은 `--out` 폴더의 가장 최근 실행 JSON에서 위원별 역할을 읽어 한 칸씩 밉니다(확장자 → 비판자 → 실행가 → 연결자 → 확장자). 네 번 돌면 모든 모델이 모든 역할을 한 번씩 맡습니다. 이전 실행이 없거나 위원 구성이 바뀌면 무작위로 정합니다.
 
@@ -72,7 +72,7 @@ idea-council "이 아이디어의 가장 약한 고리는?" --context-file card.
 
 - 로컬 `claude` CLI의 로그인으로 호출합니다. 경로는 `CLAUDE_BIN`으로 바꿀 수 있습니다.
 - 기본 구성은 위원 `opus`·`sonnet`·`haiku`·`fable`(크기가 다른 모델을 한 명씩), 의장 `opus`, 검증자 `sonnet`입니다.
-- 이 이름은 Claude Code 별칭이라 각 계열의 최신 모델로 자동 연결됩니다(2026-11-21 확인: `fable`=`claude-fable-5-2`, `opus`=`claude-opus-5-5`, `sonnet`=`claude-sonnet-5-5`, `haiku`=`claude-haiku-5-5`). 크기는 fable > opus > sonnet > haiku 순입니다. 버전을 고정하려면 `COUNCIL_MODELS`에 전체 id를 넣고(위원 전체를 바꾸므로 `mixed`에서는 Gemini id도 함께), `CHAIRMAN_MODEL`·`VERIFIER_MODEL`도 전체 id로 줍니다.
+- 이 이름은 Claude Code 별칭이라 각 계열의 최신 모델로 자동 연결됩니다(2026-11-21 확인: `fable`=`claude-fable-5-2`, `opus`=`claude-opus-5-5`, `sonnet`=`claude-sonnet-5-5`, `haiku`=`claude-haiku-5-5`). 크기는 fable > opus > sonnet > haiku 순입니다. 버전을 고정하려면 `COUNCIL_MODELS`에 전체 id를 넣고(위원 전체를 바꾸므로 `mixed`에서는 Gemini·GPT id도 함께), `CHAIRMAN_MODEL`·`VERIFIER_MODEL`도 전체 id로 줍니다.
 - 호출마다 단계 프롬프트를 시스템 프롬프트로 쓰고, 도구는 끕니다(검증 단계만 WebSearch·WebFetch). MCP 서버, 설정 파일, 슬래시 명령, 세션 저장도 끄고, 빈 작업 폴더에서 돌려 프로젝트 CLAUDE.md를 읽지 않습니다.
 - 한계(이 백엔드만 쓸 때): 위원이 모두 Claude 계열이라 다른 회사 모델을 섞는 다양성이 없습니다. 크기 섞기, 역할 순환, 의장 블라인드, 답 길이 맞춤으로 일부만 보완합니다. 사실 판정은 모델 투표가 아니라 외부 출처 검증으로만 합니다.
 - 네트워크: 검증 게이트는 출처 페이지와 OpenAlex를 직접 엽니다. 외부 사이트가 막힌 환경에서는 출처를 열지 못해 주장이 "근거 부족"으로 남습니다(거짓 통과는 없음).
@@ -89,9 +89,28 @@ idea-council "이 아이디어의 가장 약한 고리는?"   # Gemini 자격이
 - 실행 전에 Gemini id를 `agy models`(API 키 경로는 Gemini 모델 목록)와 대조해, 없는 id면 멈춥니다(`--skip-model-check`로 건너뜀). 목록을 못 읽으면 경고만 하고 진행합니다. 이 확인도 본 호출과 같은 빈 임시 폴더·최소 환경에서 돌립니다(`models`는 샌드박스 옵션 없이 목록만 읽음).
 - Gemini는 두 길로 부릅니다. 먼저 Antigravity CLI(`agy -p`)를 `AGY_OAUTH_TOKEN_B64` 로그인 토큰으로 씁니다(Miner 저장소 `blog/scripts/final_polish.py`와 같은 방식, API 키 불필요). 안 되면 `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`)로 Gemini API를 부릅니다.
 - `agy`는 빈 임시 폴더, `--sandbox`, 최소 환경(프록시·인증서 변수만)에서 돌려 다른 비밀값을 넘기지 않습니다.
-- 모델 이름이 `gemini`로 시작하면 Gemini로, 나머지는 `claude -p`로 보냅니다.
+- 모델 이름이 `gemini`로 시작하면 Gemini로, GPT id는 GPT 제공자로(아래), 나머지는 `claude -p`로 보냅니다.
 - 세션 안 `idea-council` 스킬은 `scripts/agy_ask.sh <모델> <프롬프트 파일>`로 Gemini 위원을 부릅니다(같은 최소 환경·샌드박스).
 - 역할이 4개라 위원 2명은 역할을 겹쳐 맡습니다(의장에게는 "확장자 2"처럼 보임). 순환은 그대로 한 칸씩 돕니다.
+
+#### GPT 위원 (`mixed`, 무료)
+
+```bash
+export GROQ_API_KEY=...      # console.groq.com에서 무료 발급
+idea-council "이 아이디어의 가장 약한 고리는?"            # 키가 있으면 GPT 위원 1명이 자동으로 앉음
+idea-council "사적인 내용이 든 질문" --no-gpt             # GPT 위원 제외
+```
+
+- 위원은 OpenAI의 공개 가중치 모델 `openai/gpt-oss-120b` 1명이고, Groq 무료 플랜으로 부릅니다. 최신 GPT가 아니라 OpenAI가 공개한 모델입니다. OpenAI 계열의 시각을 한 명 더하는 용도입니다. Gemini 자격도 있으면 Claude 4 + Gemini 2 + GPT 1, 7명이 됩니다.
+- 무료 경로 확인(2026-12-08): GitHub Models는 2026-07-30에 종료됐고([공식 문서](https://docs.github.com/en/github-models)), OpenRouter 모델 목록에 무료 OpenAI 모델이 없으며, OpenAI API에는 현행 모델 무료 티어가 없습니다. Groq 무료 플랜의 `openai/gpt-oss-120b` 한도는 조직 기준 분당 30회·8,000토큰, 하루 1,000회·200,000토큰입니다([Groq 한도 표](https://console.groq.com/docs/rate-limits)). 카운슬 한 번에 GPT 호출은 2회(전개 1, 검토 1)입니다.
+- 한도 처리: 429는 응답의 `retry-after`만큼 기다려 다시 부릅니다(최대 3번 시도). `retry-after`가 90초를 넘으면 하루 한도로 보고 기다리지 않고 끝냅니다. 요청 하나가 분당 토큰 한도보다 크면(413) 다시 부르지 않습니다. 호출 하나는 전체 180초로 끊습니다. GPT 위원이 실패해도 카운슬은 나머지 위원으로 끝까지 갑니다. 분당 한도 때문에 GPT 호출은 한 번에 하나씩 보냅니다.
+- 보내는 곳: 질문과 맥락이 Groq(api.groq.com)로 전송됩니다. Groq는 기본적으로 추론 요청 데이터를 보관하지 않는다고 밝히고 있고, 콘솔의 Data Controls에서 Zero Data Retention을 켤 수 있습니다([Groq 데이터 안내](https://console.groq.com/docs/your-data)). 그래도 사적인 내용은 `--no-gpt`(또는 `COUNCIL_NO_GPT=1`)로 GPT 위원을 빼고 돌리십시오. 이 스위치는 어느 백엔드에서든 GPT 모델(`openai/…`, `gpt-…`, `GPT_MODELS`)을 위원에서 빼고(의장·검증자가 GPT면 멈춤), 모델 목록 확인도 보내지 않으며, `scripts/gpt_ask.py`도 `COUNCIL_NO_GPT`가 켜져 있으면 아무것도 보내지 않습니다. `mixed`에서 GPT를 빼고 Gemini 자격도 없으면 Claude 위원만으로 돕니다. GPT 위원이 실제로 앉을 때만 참여와 전송처를 한 줄로 알립니다. Claude만으로 돌리려면 `--backend claude-code`입니다. Gemini 위원은 이 스위치와 무관하게 그대로 참여합니다.
+- 키: `GROQ_API_KEY`는 Groq 주소(api.groq.com)에만 보냅니다. 주소는 https만 받고(테스트용 `http://127.0.0.1`·`localhost`만 예외), 리다이렉트는 따라가지 않습니다. 키 앞뒤 공백은 떼고, 공백·한글 등이 섞인 키는 보내기 전에 거절하며, 오류 문구에 키가 있으면 `***`로 가립니다.
+- 다른 제공자: OpenAI 호환 주소면 됩니다. 예를 들어 유료 OpenRouter로 최신 GPT를 쓰려면 `GPT_BASE_URL=https://openrouter.ai/api/v1`, `GPT_API_KEY`, `GPT_MODELS=openai/...`를 줍니다.
+- 실행 전에 GPT id를 제공자의 모델 목록과 대조해, 없는 id면 멈춥니다(`--skip-model-check`로 건너뜀). 목록을 못 읽으면 경고만 하고 진행합니다.
+- 모델 이름이 `openai/`·`gpt-`로 시작하거나 `GPT_MODELS`에 있으면 GPT로 보냅니다. GPT 위원은 웹 검색을 하지 않고, 검증 게이트는 Claude 검증자가 맡습니다.
+- 세션 안 `idea-council` 스킬은 `python3 scripts/gpt_ask.py <모델> <프롬프트 파일>`로 GPT 위원을 부릅니다(표준 라이브러리만 써서 다른 프로젝트 세션에서도 설치 없이 돕니다). `python3 scripts/gpt_ask.py --models`는 키로 쓸 수 있는 모델 id를 보여 줍니다.
+- 실제 Groq 호출은 키가 없어 확인하지 않았습니다. 요청·응답 형식은 Groq 문서와 가짜 서버 테스트로 맞췄습니다. 특히 Gemini까지 7명일 때 검토 프롬프트(다른 답 6개)와 추론 토큰이 분당 8,000토큰 안에 드는지는 키가 생기면 실제로 재야 합니다. 넘으면 그 호출만 413으로 실패하고 GPT 위원의 검토 표만 빠집니다.
 
 #### OpenRouter 백엔드 (선택)
 

@@ -16,8 +16,11 @@ model with environment variables.
 The ``mixed`` backend seats two Gemini models (large and small) next to the
 four Claude members, so the council mixes vendors as well as sizes. Gemini is reached through the Antigravity
 CLI (``AGY_OAUTH_TOKEN_B64``, as in the Miner repo) or the Gemini API
-(``GEMINI_API_KEY``). The chairman and verifier stay Claude. The CLI picks
-this backend by default when either credential is set.
+(``GEMINI_API_KEY``). It also seats one GPT member when a key for it is set:
+OpenAI's open-weight gpt-oss-120b on Groq's free plan (``GROQ_API_KEY``, see
+:mod:`idea_council.gpt`), unless ``--no-gpt`` keeps a private question away
+from it. The chairman and verifier stay Claude. The CLI picks this backend by
+default when a Gemini or GPT credential is set.
 """
 
 from __future__ import annotations
@@ -48,6 +51,16 @@ GEMINI_MODELS: tuple[str, ...] = ("gemini-4-neon-high", "gemini-4-hydrogen-high"
 
 def gemini_models() -> tuple[str, ...]:
     return _split(os.environ.get("GEMINI_MODELS")) or GEMINI_MODELS
+
+
+#: GPT member: OpenAI's open-weight model on Groq's free plan (checked 2026-12-08: a production model
+#: in Groq's list). No current GPT is free through an API: GitHub Models was retired on 2026-07-30
+#: and OpenRouter lists no free OpenAI model. See :mod:`idea_council.gpt`.
+GPT_MODELS: tuple[str, ...] = ("openai/gpt-oss-120b",)
+
+
+def gpt_models() -> tuple[str, ...]:
+    return _split(os.environ.get("GPT_MODELS")) or GPT_MODELS
 
 
 BACKENDS: tuple[str, ...] = ("claude-code", "mixed", "openrouter")
@@ -92,14 +105,18 @@ class CouncilConfig:
         return tuple(dict.fromkeys((*self.members, self.chairman, self.verifier)))
 
     @classmethod
-    def from_env(cls, backend: str = DEFAULT_BACKEND) -> CouncilConfig:
-        """Read overrides from the environment; the default line-up depends on the backend."""
+    def from_env(cls, backend: str = DEFAULT_BACKEND, *, gemini: bool = True, gpt: bool = False) -> CouncilConfig:
+        """Read overrides from the environment; the default line-up depends on the backend.
+
+        ``gemini`` and ``gpt`` say which outside members the ``mixed`` backend seats next to Claude.
+        """
         if backend not in BACKENDS:
             raise ValueError(f"unknown backend {backend!r}; use one of {', '.join(BACKENDS)}")
         if backend == "openrouter":
             members, chairman, verifier = OPENROUTER_MEMBERS, OPENROUTER_CHAIRMAN, OPENROUTER_VERIFIER
         elif backend == "mixed":
-            members, chairman, verifier = (*CLAUDE_MEMBERS, *gemini_models()), CLAUDE_CHAIRMAN, CLAUDE_VERIFIER
+            outside = (*(gemini_models() if gemini else ()), *(gpt_models() if gpt else ()))
+            members, chairman, verifier = (*CLAUDE_MEMBERS, *outside), CLAUDE_CHAIRMAN, CLAUDE_VERIFIER
         else:
             members, chairman, verifier = CLAUDE_MEMBERS, CLAUDE_CHAIRMAN, CLAUDE_VERIFIER
         seed = os.environ.get("COUNCIL_SEED")
