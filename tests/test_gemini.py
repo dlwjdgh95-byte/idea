@@ -133,7 +133,7 @@ def test_mixed_backend_seats_gemini_next_to_claude(monkeypatch):
 def test_cli_defaults_to_mixed_only_when_a_key_is_set(monkeypatch):
     seen = {}
 
-    def stop(backend="claude-code"):
+    def stop(backend="claude-code", **outside):
         seen["backend"] = backend
         raise ValueError("stop here")
 

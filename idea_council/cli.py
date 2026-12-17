@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -19,11 +20,13 @@ from .export import notion_claim_rows, notion_link_rows, to_json, to_markdown
 from .gemini import (
     AgyClient,
     RoutedClient,
+    find_agy,
     gemini_available,
     gemini_client,
     missing_agy_models,
     missing_gemini_models,
 )
+from .guest import GuestClient, guest_available, guest_key, is_guest, missing_guest_models
 from .llm import LLM, OpenRouterClient, missing_models
 
 
@@ -52,17 +55,43 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--idea-url", help="Notion 아이디어 페이지 URL(행 payload에 넣음)")
     parser.add_argument("--out", default="runs", help="결과 저장 폴더")
     parser.add_argument("--no-verify", action="store_true", help="사실 검증 게이트를 건너뜀")
-    parser.add_argument("--skip-model-check", action="store_true", help="OpenRouter·Gemini 모델 목록 확인을 건너뜀")
+    parser.add_argument("--skip-model-check", action="store_true", help="OpenRouter·Gemini·초청 위원 모델 목록 확인을 건너뜀")
+    parser.add_argument(
+        "--no-guest",
+        action="store_true",
+        default=os.environ.get("COUNCIL_NO_GUEST", "0") not in ("", "0"),
+        help=(
+            "초청 위원(NVIDIA 등 외부 무료 API의 모델)을 빼고 돌림. 질문·맥락이 그 제공자에게 가지 않으므로 "
+            "사적인 내용일 때 씁니다. COUNCIL_NO_GUEST=1과 같음"
+        ),
+    )
     parser.add_argument(
         "--backend",
         choices=BACKENDS,
-        default=os.environ.get("COUNCIL_BACKEND") or ("mixed" if gemini_available() else DEFAULT_BACKEND),
+        default=os.environ.get("COUNCIL_BACKEND") or None,
         help=(
-            "claude-code(로컬 claude CLI, 키 불필요), mixed(Claude 4명 + Gemini 2명, AGY_OAUTH_TOKEN_B64 또는 "
-            "GEMINI_API_KEY가 있으면 기본), openrouter(여러 회사 모델, 키 필요)"
+            "claude-code(로컬 claude CLI, 키 불필요), mixed(Claude 4명 + Gemini 2명 + 초청 위원 1명 중 자격이 있는 위원. "
+            "AGY_OAUTH_TOKEN_B64·GEMINI_API_KEY·NVIDIA_API_KEY(또는 GROQ_API_KEY·GUEST_API_KEY) 중 하나가 있으면 기본), "
+            "openrouter(여러 회사 모델, 키 필요)"
         ),
     )
     args = parser.parse_args(argv)
+    use_gemini = gemini_available()
+    use_guest = guest_available() and not args.no_guest
+    half_set = [v for v in ("GUEST_BASE_URL", "GUEST_API_KEY", "GUEST_MODELS") if (os.environ.get(v) or "").strip()]
+    if half_set and not guest_available() and not args.no_guest:
+        sys.stderr.write(
+            f"경고: {', '.join(half_set)}가 있지만 초청 위원 설정이 덜 됐습니다"
+            f"({'키 없음' if not guest_key() else '모델 없음(GUEST_MODELS)'}). 초청 위원 없이 진행합니다.\n"
+        )
+    asked_by_name = args.backend is not None
+    if not asked_by_name:
+        args.backend = "mixed" if use_gemini or use_guest else DEFAULT_BACKEND
+    if args.backend == "mixed" and not use_gemini:
+        # An agy that is already signed in counts without the token variable. When mixed was asked for by
+        # name and there is no guest credential either, go for Gemini anyway so the error below says which
+        # credential is missing. (When --no-guest removed the only outside member, Claude runs alone.)
+        use_gemini = find_agy(setup=False) is not None or (asked_by_name and not guest_available())
 
     try:
         context = _read(args.context_file)
@@ -71,10 +100,22 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"파일을 읽지 못했습니다: {exc}\n")
         return 2
     try:
-        config = CouncilConfig.from_env(args.backend)
+        config = CouncilConfig.from_env(args.backend, gemini=use_gemini, guest=use_guest)
+        if args.no_guest:
+            # Whatever COUNCIL_MODELS says, the guest's endpoint may not get the question.
+            if is_guest(config.chairman) or is_guest(config.verifier):
+                raise ValueError("--no-guest인데 의장이나 검증자가 초청 위원 모델입니다. CHAIRMAN_MODEL·VERIFIER_MODEL을 바꾸십시오")
+            kept = tuple(m for m in config.members if not is_guest(m))
+            if kept != config.members:
+                sys.stderr.write(
+                    "--no-guest: 초청 위원을 뺐습니다: " + ", ".join(m for m in config.members if is_guest(m)) + "\n"
+                )
+                config = dataclasses.replace(config, members=kept)
     except ValueError as exc:
         sys.stderr.write(f"설정 오류: {exc}\n")
         return 2
+    # No guest call will be made unless a guest model is actually seated (COUNCIL_MODELS can drop it).
+    use_guest = use_guest and args.backend == "mixed" and any(is_guest(m) for m in config.all_models())
     if args.backend == "openrouter" and not args.skip_model_check:
         try:
             missing = asyncio.run(missing_models(config.all_models()))
@@ -87,13 +128,18 @@ def main(argv: list[str] | None = None) -> int:
                     + "\nCOUNCIL_MODELS, CHAIRMAN_MODEL, VERIFIER_MODEL 환경 변수로 바꾸십시오.\n"
                 )
                 return 2
-    gemini = None
+    gemini = guest = None
     if args.backend == "mixed":
         try:
-            gemini = gemini_client(timeout_s=max(config.timeout_s, 300.0))
+            if use_gemini:
+                gemini = gemini_client(timeout_s=max(config.timeout_s, 300.0))
+            if use_guest:
+                guest = GuestClient(timeout_s=config.timeout_s)
         except RuntimeError as exc:
             sys.stderr.write(f"{exc}\n")
             return 2
+        if gemini is None and guest is None:
+            sys.stderr.write("외부 위원이 없어 Claude 위원만으로 돌립니다.\n")
     if gemini is not None and not args.skip_model_check:
         where = "agy" if isinstance(gemini, AgyClient) else "Gemini API"
         try:
@@ -110,12 +156,38 @@ def main(argv: list[str] | None = None) -> int:
                     + "\nGEMINI_MODELS 환경 변수로 바꾸십시오.\n"
                 )
                 return 2
+    # What is checked and announced follows the ids that are really seated: the member brings its
+    # stand-ins, a stand-in seated by name (COUNCIL_MODELS) goes alone.
+    seated = [m for m in config.all_models() if is_guest(m)] if guest is not None else []
+    if guest is not None and not args.skip_model_check:
+        asked = tuple(dict.fromkeys(m for s in seated for m in guest.chain(s)))
+        try:
+            missing = asyncio.run(missing_guest_models(asked, guest.api_key, guest.base_url))
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            detail = str(exc).replace(guest.api_key, "***")
+            sys.stderr.write(f"경고: 초청 위원 모델 목록({guest.host})을 확인하지 못했습니다({detail}). 그대로 진행합니다.\n")
+        else:
+            dead = [s for s in seated if all(m in missing for m in guest.chain(s))]
+            if dead:
+                sys.stderr.write(
+                    f"{guest.host}에 없는 모델입니다: " + ", ".join(missing)
+                    + "\nGUEST_MODELS 환경 변수로 바꾸십시오.\n"
+                )
+                return 2
+            if missing:  # the models that are listed can still answer
+                sys.stderr.write(f"경고: {guest.host}에 없는 모델입니다(나머지로 진행): " + ", ".join(missing) + "\n")
+    for member in seated:
+        stand_ins = guest.chain(member)[1:]
+        sys.stderr.write(
+            f"초청 위원 {member}" + (f"(실패하면 대신: {', '.join(stand_ins)})" if stand_ins else "")
+            + f"이 참여합니다. 질문과 맥락이 {guest.host}로 전송됩니다. 사적인 내용이면 --no-guest로 돌리십시오.\n"
+        )
     llm: LLM
     try:
         if args.backend == "claude-code":
             llm = ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0))
         elif args.backend == "mixed":
-            llm = RoutedClient(ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0)), gemini)
+            llm = RoutedClient(ClaudeCodeClient(timeout_s=max(config.timeout_s, 300.0)), gemini, guest)
         else:
             llm = OpenRouterClient(
                 timeout_s=config.timeout_s,
