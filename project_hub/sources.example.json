@@ -1,0 +1,25 @@
+{
+  "themes": [
+    {
+      "name": "notes",
+      "repo": "~/code/notes",
+      "paths": ["wiki/", "raw/"],
+      "auto_subjects": ["^chore\\(", "^sync:"]
+    },
+    {
+      "name": "health",
+      "repo": "~/code/notes",
+      "paths": ["health/"],
+      "auto_subjects": ["^health: (steps|sleep) "],
+      "metrics": [
+        {"label": "sleep hours (mean)", "kind": "tsv", "glob": "health/sleep/*.tsv", "date_col": "date", "value_col": "hours", "agg": "mean"},
+        {"label": "workouts", "kind": "files", "glob": "health/workout/*.json"},
+        {"label": "weight trend", "kind": "key", "file": "health/state.md", "key": "trend_kg_per_wk"}
+      ]
+    },
+    {
+      "name": "app",
+      "repo": "~/code/app"
+    }
+  ]
+}
