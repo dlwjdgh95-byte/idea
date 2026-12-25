@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>보관함</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="app" hidden>
+  <section class="pane" id="left"></section>
+  <section class="pane" id="right"></section>
+  <button id="add" data-a="add"></button>
+  <div id="pick" hidden></div>
+</main>
+<div id="full" hidden></div>
+<div id="veil" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="lock"></div>
+<div id="busy" hidden><span></span></div>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
