@@ -28,11 +28,11 @@ object Backup {
         return SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded, "AES")
     }
 
-    fun write(v: Vault, password: String, to: OutputStream): Int {
+    fun write(v: Vault, password: String, to: OutputStream, rounds: Int = ROUNDS): Int {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        DataOutputStream(to).run { write(MAGIC.toByteArray()); write(salt); writeInt(ROUNDS); flush() }
+        DataOutputStream(to).run { write(MAGIC.toByteArray()); write(salt); writeInt(rounds); flush() }
         val (list, docs) = v.listForBackup()
-        ZipOutputStream(Seal.Out(key(password, salt, ROUNDS), MAGIC, to)).use { z ->
+        ZipOutputStream(Seal.Out(key(password, salt, rounds), MAGIC, to)).use { z ->
             z.setLevel(Deflater.NO_COMPRESSION)
             z.putNextEntry(ZipEntry("list")); z.write(list.toString().toByteArray()); z.closeEntry()
             for (d in docs) {

@@ -121,7 +121,7 @@ class PhoneTest {
     @Test fun backupComesBack() {
         val b = Random(1).nextBytes(3_000_000)
         val d = put("큰.bin", b)
-        val file = ByteArrayOutputStream().also { Backup.write(v, "비밀번호1234", it) }.toByteArray()
+        val file = ByteArrayOutputStream().also { Backup.write(v, "비밀번호1234", it, rounds = 2000) }.toByteArray()
         val other = Vault(File(dir, "other"), PhoneKeyWrap())
         assertEquals(1, Backup.read(other, "비밀번호1234", ByteArrayInputStream(file)))
         assertArrayEquals(b, other.bytes(d.id))
