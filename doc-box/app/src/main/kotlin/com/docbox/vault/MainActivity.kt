@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.content.res.Configuration
@@ -230,7 +231,7 @@ class MainActivity : Activity() {
 
     // What the page may ask for
 
-    private inner class Bridge {
+    internal inner class Bridge {
         private fun <T> opened(f: () -> T): T { check(Session.open) { "locked" }; return f() }
         private fun ids(s: String) = JSONArray(s).let { a -> (0 until a.length()).map(a::getString) }
         private fun live(s: String) = ids(s).mapNotNull { vault.doc(it) }.filter { it.stage == "" }
@@ -278,6 +279,10 @@ class MainActivity : Activity() {
             val docs = live(s)
             val uris = ArrayList(docs.map(HandoutProvider::file))
             if (uris.isEmpty()) return@opened
+            runOnUiThread { startActivity(shareSheet(docs, uris)) }
+        }
+
+        internal fun shareSheet(docs: List<Doc>, uris: ArrayList<Uri>): Intent {
             val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
             else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             i.type = docs.map { it.mime }.distinct().singleOrNull()
@@ -285,9 +290,8 @@ class MainActivity : Activity() {
             i.clipData = ClipData(null, docs.map { it.mime }.distinct().toTypedArray(), ClipData.Item(uris[0]))
                 .apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            runOnUiThread {
-                startActivity(Intent.createChooser(i, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName)))
-            }
+            return Intent.createChooser(i, null)
+                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(packageName, MainActivity::class.java.name)))
         }
 
         /** "picture", "page" (the first page of a PDF, as a picture) or "file" (few apps take these). */
@@ -356,7 +360,7 @@ class MainActivity : Activity() {
 
     // The page's own files. Every other address is refused, and the app has no internet permission anyway.
 
-    private inner class Pages : WebViewClient() {
+    internal inner class Pages : WebViewClient() {
         private fun reply(mime: String, body: ByteArray) = WebResourceResponse(
             mime, if (mime.startsWith("text")) "utf-8" else null, 200, "OK",
             mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"), ByteArrayInputStream(body)
@@ -364,9 +368,11 @@ class MainActivity : Activity() {
 
         private fun none() = WebResourceResponse("text/plain", null, 404, "None", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
-        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse {
-            val p = r.url.pathSegments
-            if (r.url.host != "box.local" || p.isEmpty()) return none()
+        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = answer(r.url)
+
+        internal fun answer(url: Uri): WebResourceResponse {
+            val p = url.pathSegments
+            if (url.host != "box.local" || p.isEmpty()) return none()
             return try {
                 when (p[0]) {
                     "index.html" -> reply("text/html", assets.open("index.html").readBytes())
