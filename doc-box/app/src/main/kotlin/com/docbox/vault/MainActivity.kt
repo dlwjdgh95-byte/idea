@@ -248,7 +248,7 @@ class MainActivity : Activity() {
             JSONObject().put("broken", true).toString()
         }
 
-        @JavascriptInterface fun unlock() = runOnUiThread { if (!Session.open) ask() }
+        @JavascriptInterface fun unlock() = runOnUiThread { if (Session.open) tell("show", true) else ask() }
         @JavascriptInterface fun lock() { Session.lock(); tell("show", false) }
 
         @JavascriptInterface fun commit(items: String, topic: String) = opened {
@@ -383,7 +383,7 @@ class MainActivity : Activity() {
                     }
                     else -> none()
                 }
-            } catch (e: Exception) { none() }
+            } catch (e: Throwable) { none() }
         }
 
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true

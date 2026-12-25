@@ -163,7 +163,9 @@ function shut() { form = null; $('#veil').hidden = true; $('#sheet').innerHTML =
 function dismiss() {
   if (!form) return;
   if (form.kind === 'new' && !form.sure) {
-    form.sure = true;
+    const f = form;
+    f.sure = true;
+    setTimeout(() => { f.sure = false; }, 3500);
     toast('넣지 않으려면 한 번 더 누르세요.');
     return;
   }
