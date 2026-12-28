@@ -293,6 +293,20 @@ class VaultTest {
         }
     }
 
+    @Test fun `shadowed paper turns white and its writing stays dark`() {
+        val b = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+        for (x in 0 until 800) for (y in 0 until 600) { // the light falls off to the right
+            val l = 235 - x / 8
+            b.setPixel(x, y, if (y % 60 < 4 && x % 100 < 60) Color.rgb(l / 5, l / 5, l / 4) else Color.rgb(l, l - 6, l - 20))
+        }
+        val o = Edit(emptyList(), "paper").on(b)
+        assertEquals(800 to 600, o.width to o.height)
+        for (x in listOf(130, 430, 730)) {
+            assertTrue("paper at $x", Color.green(o.getPixel(x, 330)) > 240 && Color.blue(o.getPixel(x, 330)) > 240)
+            assertTrue("ink at $x", Color.green(o.getPixel(x, 302)) < 60)
+        }
+    }
+
     // Names and places
 
     @Test fun `a png loses its place too, and stays whole`() {

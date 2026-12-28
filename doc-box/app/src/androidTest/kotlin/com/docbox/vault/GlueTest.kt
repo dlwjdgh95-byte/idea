@@ -115,7 +115,7 @@ class GlueTest {
     @Test fun aBigPhotoKeepsItsPointsWhenEdited() {
         val b = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(230, 225, 210)) }
         val d = put("큰.jpg", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray())
-        bridge.editSave(d.id, "{\"0\":{\"s\":[[\"turn\"]],\"c\":\"paper\"}}")
+        bridge.editSave(d.id, "{\"0\":{\"s\":[[\"turn\"]],\"c\":\"clear\"}}")
         until("edited", 400_000) { v.doc(d.id)!!.orig != null }
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         v.bytes(d.id).let { BitmapFactory.decodeByteArray(it, 0, it.size, o) }
