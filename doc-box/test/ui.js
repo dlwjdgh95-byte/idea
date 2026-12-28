@@ -1,52 +1,7 @@
 // Drives the app's page in a browser with a stand-in for the phone.  node test/ui.js [folder for screenshots]
 const { chromium } = require('playwright');
-const { readFileSync } = require('fs');
-const path = require('path');
-const assets = path.join(__dirname, '../app/src/main/assets');
+const { phone, topics, docs, fresh, serve } = require('./stand-in');
 const shots = process.argv[2];
-
-// Runs inside the page: the same methods as MainActivity.Bridge, over a list in memory.
-function phone(start) {
-  const s = window.S = { locked: false, topics: start.topics, docs: start.docs, taken: [], bin: [], backup: 0, tips: [], restoring: false, lock: false, away: 60000, noShots: false, secure: true, version: '1.1', ...start.more };
-  window.calls = [];
-  const log = (n, r) => (...a) => { calls.push([n, ...a]); return r && r(...a); };
-  const all = () => [...s.docs, ...s.taken, ...s.bin], d = id => all().find(x => x.id === id), J = JSON.parse;
-  const sort = o => { const set = new Set(o), it = o.map(d)[Symbol.iterator](); s.docs = s.docs.map(x => set.has(x.id) ? it.next().value : x); };
-  window.Native = {
-    state: () => JSON.stringify(s.broken ? { broken: true } : s.locked ? { locked: true } : s),
-    unlock: log('unlock', () => { s.locked = false; App.on('show', true); }),
-    lock: log('lock', () => { s.locked = true; App.on('show', false); }),
-    set: log('set', (n, v) => { s[n] = J(v); }),
-    commit: log('commit', (items, t) => { for (const i of J(items)) { const x = s.taken.find(y => y.id === i.id); s.docs.unshift({ ...x, n: i.n, t }); } s.taken = []; }),
-    drop: log('drop', a => { s.taken = s.taken.filter(x => !J(a).includes(x.id)); s.bin = s.bin.filter(x => !J(a).includes(x.id)); }),
-    edit: log('edit', (id, n, t, m) => { if (s.full) throw new Error('Java exception was raised during method invocation'); Object.assign(d(id), { n, t, m: J(m) }); }),
-    pin: log('pin', (id, on) => Object.assign(d(id), { pin: on, rank: on ? 99 : 0 })),
-    bin: log('bin', a => { for (const i of J(a)) { s.bin.unshift({ ...d(i), binned: Date.now() }); s.docs = s.docs.filter(x => x.id !== i); } }),
-    unbin: log('unbin', a => { for (const i of J(a)) { s.docs.unshift(d(i)); s.bin = s.bin.filter(x => x.id !== i); } }),
-    order: log('order', a => sort(J(a))), orderPins: log('orderPins', a => J(a).forEach((i, n) => { d(i).rank = n + 1; })),
-    move: log('move', (a, t) => J(a).forEach(i => { d(i).t = t; })),
-    topics: log('topics', a => { s.topics = J(a).filter(t => t.n.trim()).map((t, i) => ({ ...t, id: t.id || 'n' + i })); }),
-    copy: log('copy', id => d(id).mime.startsWith('image') ? 'picture' : d(id).pages ? 'page' : 'file'),
-    at: a => { s.at = a; }, tip: log('tip', n => { s.tips.push(n); }), buzz: () => {},
-    editSave: log('editSave', id => { const x = d(id); x.o ||= { k: x.k }; x.k += 'e'; App.on('edited', id); }), editStop: () => {},
-    revert: log('revert', id => { const x = d(id); x.k = x.o.k; delete x.o; }),
-    ...Object.fromEntries(['pick', 'share', 'copyText', 'download', 'backup', 'restorePick', 'restoreStop', 'restore', 'openWith', 'startOver'].map(n => [n, log(n)])),
-  };
-}
-
-const topics = [['사진', '#f2c230'], ['신분증', '#4c9be8'], ['자격증', '#ee7fa4'], ['금융', '#4dbb8a'], ['집·회사', '#9a86e6']].map(([n, c], i) => ({ id: 't' + i, n, c }));
-const doc = (id, t, n, f, more) => ({ id, k: id, t: 't' + t, n, f, mime: f === 'pdf' ? 'application/pdf' : f === 'jpg' ? 'image/jpeg' : 'application/x', size: 812345, pages: f === 'hwp' ? 0 : 1, w: 210, h: 297, thumb: f !== 'hwp', pin: false, rank: 0, added: 1, m: [], ...more });
-const docs = () => [
-  doc('a', 0, '여권 사진', 'jpg', { w: 70, h: 90, pin: true, rank: 1 }),
-  doc('b', 1, '여권 사본', 'jpg', { w: 260, h: 180, pin: true, rank: 2, m: [['여권번호', 'M00000000'], ['영문 이름', 'GILDONG'], ['만료일', '2031-03-14'], ['', '메모만']] }),
-  doc('c', 1, '주민등록등본', 'pdf', { pages: 3 }), doc('f', 1, '운전면허증', 'jpg', { w: 86, h: 54 }),
-  doc('d', 2, '<img src=x onerror=alert(1)>', 'pdf'), doc('e', 4, '아주아주아주아주아주아주아주아주아주아주아주아주아주아주 긴 이름의 계약서 서식', 'hwp'),
-];
-const fresh = id => ({ id, k: id, n: '20261225_101010', f: 'jpg', mime: 'image/jpeg', pages: 1, w: 3, h: 4, thumb: true, m: [], t: '' });
-const picture = (w, h) => {
-  const s = 1200 / Math.max(w, h), W = w * s, H = h * s;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#f3efe4"/><rect x="5%" y="14%" width="27%" height="52%" fill="#c9d3dc"/><circle cx="${W * .185}" cy="${H * .34}" r="${W * .07}" fill="#8fa0ad"/><g font-family="monospace" font-size="${W * .034}" fill="#23303a"><text x="36%" y="22%">SPECIMEN</text><text x="36%" y="34%">M00000000</text><text x="36%" y="46%">GILDONG</text><text x="36%" y="58%">14 MAR 2031</text><text x="5%" y="82%">P&lt;SPECIMEN&lt;&lt;GILDONG</text><text x="5%" y="91%">M000000000&lt;&lt;&lt;</text></g></svg>`;
-};
 
 let failed = 0;
 const is = (what, got, want) => {
@@ -65,14 +20,7 @@ const is = (what, got, want) => {
     p.setDefaultTimeout(3000);
     p.on('pageerror', e => errors.push(e.message));
     p.on('console', m => m.type() === 'error' && errors.push(m.text()));
-    await p.route('https://box.local/**', r => {
-      const url = new URL(r.request().url()), u = url.pathname, f = { html: 'text/html', css: 'text/css', js: 'text/javascript' }[u.split('.')[1]];
-      const larger = s => s.replace(/(font(?:-size)?:)(\d+)px/g, (_, a, n) => a + n * font + 'px'); // what the phone's text size does
-      if (f) return r.fulfill({ contentType: f + ';charset=utf-8', body: u === '/app.css' ? larger(readFileSync(assets + u, 'utf8')) : readFileSync(assets + u) });
-      const d = [...start.docs, fresh('x1'), fresh('x2')].find(x => x.id === u.split('/')[2]);
-      const turned = u.startsWith('/e/') && JSON.parse(url.searchParams.get('s')).s.filter(x => x[0] === 'turn').length % 2;
-      return r.fulfill({ contentType: 'image/svg+xml', body: turned ? picture(d.h, d.w) : picture(d.w, d.h) });
-    });
+    await serve(p, start, font);
     await p.addInitScript(phone, start);
     await p.goto('https://box.local/index.html');
     p.cdp = await c.newCDPSession(p);
@@ -94,6 +42,7 @@ const is = (what, got, want) => {
     await touch(p, 'touchEnd'); await p.waitForTimeout(60);
   };
 
+  const main = async () => {
   let p = await open(416, 940);
   await shot(p, 'home'); await fits(p, 'home');
   is('two pinned', await p.locator('.q').count(), 2);
@@ -161,7 +110,7 @@ const is = (what, got, want) => {
   await p.click('[data-a=sel]'); await p.click('.ck >> nth=0'); await p.click('[data-a=mmove]'); await p.click('.chips button >> nth=0'); await p.click('[data-a=mgo]');
   is('move to another topic', (await calls(p))[0], ['move', '["c"]', 't0']); await p.click('#toast button'); await calls(p);
   await p.click('.row[data-id=c] [data-a=copy]');
-  is('a long pdf says only its first page is copied', (await p.textContent('#toast')).includes('첫 쪽'), true);
+  is('a long pdf says only its first page is copied', (await p.textContent('#toast')).includes('첫 쪽만'), true);
 
   // A document
   await p.click('.row[data-id=b] strong'); await shot(p, 'doc'); await fits(p, 'doc'); await calls(p);
@@ -230,8 +179,10 @@ const is = (what, got, want) => {
   is('a pdf is told about first', (await p.textContent('#sheet h2')).includes('PDF'), true); await shot(p, 'edit-pdf');
   await p.click('#sheet [data-a=esave]'); is('only that page', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[1].s, [['turn']]);
 
+  };
+  const names = async () => {
   // Names, deleting, putting in
-  await home(p); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '여권'); await p.click('.chips [data-t=t0]'); await shot(p, 'names');
+  let p = await open(416, 940); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '여권'); await p.click('.chips [data-t=t0]'); await shot(p, 'names');
   is('a half-written form asks before it goes', [await back(p), await p.isVisible('#fn')], [true, true]);
   await calls(p); await p.click('[data-a=put]');
   is('name and topic, and the values stay', (await calls(p))[0].slice(0, 4), ['edit', 'b', '여권', 't0']);
@@ -244,33 +195,85 @@ const is = (what, got, want) => {
   await p.evaluate(() => { App.on('hide'); App.on('show', true); });
   is('leaving the app does not make a delete final', (await calls(p)).map(c => c[0]), ['bin']);
   await p.click('[data-a=menu]'); await shot(p, 'menu'); await p.click('[data-a=bins]'); await shot(p, 'bin'); await p.click('[data-a=unbin]');
-  is('it comes back from the bin', (await calls(p)).at(-1)[0], 'unbin'); await home(p);
+  is('it comes back from the bin', (await calls(p)).at(-1)[0], 'unbin');
 
+  };
+  const putting = async () => {
+  let p = await open(416, 940);
+  const come = (p, n, more = {}) => p.evaluate(a => { S.taken = [...S.taken, ...a]; App.on('taken', a.length); }, Array.from({ length: n }, (_, i) => ({ ...fresh('x' + (i + 1)), ...more, ...more[i] })));
+  const read = (p, id, x) => p.evaluate(([id, x]) => { [...S.taken, ...S.docs].find(d => d.id === id).x = x; App.on('read', id); }, [id, x]);
   await p.click('.holder[data-id=t0]'); await p.click('#add'); await shot(p, 'add'); await p.click('[data-a=cam]');
-  await p.evaluate(d => { S.taken = [d]; App.on('taken', 1); }, fresh('x1'));
+  await come(p, 1);
   is('a camera name is not offered', await p.inputValue('#fn'), '');
-  await p.click('[data-a=put]'); is('asks for a name', await p.textContent('#toast span'), '이름을 적어 주세요.');
   await shot(p, 'new'); await fits(p, 'new'); await calls(p);
   await p.fill('#fn', '증명사진'); await p.click('[data-a=neweditor]'); await p.waitForTimeout(150); await p.click('[data-t=turn]'); await p.waitForTimeout(150); await p.click('[data-a=esave]'); await p.waitForTimeout(80);
   is('a photo just taken can be turned before it goes in', [(await calls(p))[0][0], await p.inputValue('#fn')], ['editSave', '증명사진']);
-  await p.press('#fn', 'Enter'); await p.waitForTimeout(50);
-  is('put in', await calls(p), [['commit', '[{"id":"x1","n":"증명사진"}]', 't0']]);
-  is('its topic opens', await p.textContent('#left h1'), '사진');
-
-  await p.click('.row >> nth=0 >> .open >> strong'); await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '쓰던 이름');
-  await p.evaluate(a => { S.taken = a; App.on('taken', 2); }, [fresh('x1'), fresh('x2')].map((d, i) => ({ ...d, id: 'x' + (i + 1), k: 'y' + i })));
+  await p.press('#fn', 'Enter'); await p.waitForTimeout(80);
+  is('put in', await calls(p), [['put', '[{"ids":["x1"],"n":"증명사진","t":"t0"}]']]);
+  is('and it opens', await p.textContent('#left h2'), '증명사진');
+  await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '쓰던 이름'); await come(p, 2, { 0: { id: 'x2', k: 'y2' }, 1: { id: 'x3', k: 'y3' } });
   is('files sent from another app wait for the form', await p.inputValue('#fn'), '쓰던 이름');
-  await p.click('[data-a=put]'); await p.waitForTimeout(50); is('and then come', await p.locator('.shots button').count(), 2); await shot(p, 'new2');
+  await p.click('[data-a=put]'); await p.waitForTimeout(50); is('and then come', await p.locator('.shots .pg').count(), 2);
   await calls(p); is('one back only warns', [await back(p), await p.isVisible('#sheet')], [true, true]);
   await back(p); is('a second drops', [(await calls(p)).map(c => c[0]), await p.isVisible('#sheet')], [['drop'], false]);
 
+  // Several at once: apart, together, or some of them
+  await home(p); await come(p, 3); await shot(p, 'new3'); await fits(p, 'three new');
+  is('three photos are three documents at first', await p.locator('.out').count(), 3);
+  await p.click('.link >> nth=0'); await shot(p, 'new3-linked');
+  is('two of them become one', [await p.locator('.out').count(), await p.locator('.pg > b').allTextContents()], [2, ['1', '2']]);
+  await p.fill('.out input >> nth=0', '계약서'); await p.click('.out .top >> nth=1'); await shot(p, 'new3-topic'); await p.click('#menu [data-t=t3]');
+  is('each has its own topic, and what was typed stays', [await p.locator('.out .top').allTextContents(), await p.inputValue('.out input >> nth=0')], [['사진', '금융'], '계약서']);
+  await calls(p); await carry(p, '.pg[data-id=x3]', '.pg[data-id=x1]');
+  is('a page carried in front stays apart', await p.locator('.pg').evaluateAll(a => a.map(x => x.dataset.id + (x.classList.contains('on') ? '+' : ''))), ['x3', 'x1+', 'x2']);
+  await carry(p, '.pg[data-id=x3]', '.pg[data-id=x1]');
+  is('carried between two pages, it joins them', await p.locator('.out').count(), 0); await shot(p, 'new3-one');
+  await p.click('[data-a=fbind][data-v="0"]'); is('apart again', await p.locator('.out').count(), 3);
+  await p.click('[data-a=fbind][data-v="1"]'); is('one with one tap', [await p.locator('.out').count(), await p.inputValue('#fn')], [0, '계약서']);
+  await p.click('.chips [data-a=newtopic]'); await p.fill('#tn', '집'); await shot(p, 'new-newtopic'); await p.click('[data-a=tput]');
+  is('a new topic from here, and it is chosen', [await p.textContent('.chips [aria-pressed=true]'), await p.inputValue('#fn'), await p.locator('.pg').count()], ['집', '계약서', 3]);
+  await hold(p, '.chips [data-id=t1]'); await touch(p, 'touchEnd'); await shot(p, 'chip-menu'); await p.click('#menu [data-a=topicedit]'); await p.fill('#tn', '신분'); await p.click('[data-a=tput]');
+  is('a topic is renamed from here', (await p.locator('.chips [data-t]').allTextContents())[1], '신분');
+  await carry(p, '.chips [data-id=t1]', '.chips [data-id=t0]'); is('and carried', (await p.locator('.chips [data-t]').allTextContents())[0], '신분');
+  await calls(p); await p.click('[data-a=put]'); await p.waitForTimeout(100);
+  is('one document goes in', (await calls(p)).map(c => c[1]), ['[{"ids":["x1","x3","x2"],"n":"계약서","t":"n5"}]']);
+  is('and shows its pages', await p.textContent('.big .count'), '3쪽');
+
+  // What the phone reads
+  await home(p); await come(p, 2); await read(p, 'x1', '가족관계증명서(상세)\n1 / 2'); await read(p, 'x2', '2 / 2');
+  is('pages that count themselves become one, named after what they say', [await p.locator('.out').count(), await p.inputValue('#fn')], [0, '가족관계증명서']);
+  await shot(p, 'new-read'); await back(p); await back(p); await p.waitForTimeout(30);
+  await come(p, 1); await p.fill('#fn', '내 것'); await read(p, 'x1', '주민등록증\n홍길동\n900514-1234567\n2019.6.7.');
+  is('a written name is not changed, a topic that fits is chosen', [await p.inputValue('#fn'), await p.textContent('.chips [aria-pressed=true]')], ['내 것', '신분']);
+  await p.click('[data-a=put]'); await p.waitForTimeout(80); await shot(p, 'offer'); await fits(p, 'read values');
+  is('values are offered, not stored', [await p.locator('.fv b').allTextContents(), await p.locator('.val').count()], [['900514-1234567', '2019-06-07'], 0]);
+  await calls(p); await p.click('[data-a=fyes]'); is('one tap keeps them', (await calls(p))[0][4], '[["주민등록번호","900514-1234567"],["발급일","2019-06-07"]]');
+  await p.click('.tiles [data-a=words]'); await shot(p, 'words'); await calls(p); await p.click('.words button >> nth=1'); is('a piece of the text is copied', await calls(p), [['copyText', '홍길동']]); await back(p);
+  await home(p); await p.fill('#q', '홍길'); is('search finds what is written in it', [await p.locator('#list .row').count(), await p.textContent('.near mark')], [1, '홍길']); await shot(p, 'search'); await home(p);
+
+  // Binding what is already here, and the order of pages
+  await p.click('.holder[data-id=t1]'); await p.click('[data-a=sel]'); await p.click('.ck >> nth=1'); await p.click('.ck >> nth=2'); await p.click('[data-a=mbind]'); await shot(p, 'bind'); await fits(p, 'bind');
+  await calls(p); await p.fill('#fn', '묶음'); await p.click('[data-a=bindgo]'); is('documents are bound', [(await calls(p))[0][0], await p.textContent('#left h2')], ['bind', '묶음']);
+  await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=sheets]'); await p.waitForTimeout(60); await shot(p, 'pages'); await carry(p, '.pg[data-id="0"]', '.pg[data-id="1"]'); await calls(p); await p.click('[data-a=pagesgo]');
+  is('pages change places', (await calls(p))[0], ['pages', 'bound', '[1,0,2,3]']);
+
+  // An edit can be changed later
+  await p.evaluate(() => { const d = S.docs.find(x => x.id === 'f'); d.o = { k: 'f0' }; d.e = '{"0":{"s":[["flat",0.1,0.1,0.9,0.1,0.9,0.9,0.1,0.9]],"c":"paper"}}'; refresh(); });
+  await p.evaluate(() => Edit.open(get('f'))); await p.waitForFunction(() => Edit.w); is('nothing to save yet', await p.isDisabled('[data-a=esave]'), true);
+  await p.click('[data-t=flat]'); await p.waitForTimeout(150); is('its corners come back', await p.evaluate(() => [Edit.box[0], Edit.now().s.length]), [.1, 0]);
+  { const [x, y] = await mid(p, '.dot[data-g="0"]'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 20, y + 20, { steps: 3 }); await p.mouse.up(); }
+  await p.click('[data-a=eapply]'); await p.waitForTimeout(120); is('moved, and still one step', await p.evaluate(() => [Edit.now().s.length, Edit.now().s[0][1] > .1]), [1, true]);
+  await p.click('[data-a=eundo]'); await p.waitForTimeout(100); is('undo puts them back', await p.evaluate(() => Edit.now().s[0][1]), .1); await p.evaluate(() => Scene.close());
+  };
+  const rest = async () => {
+  let p = await open(416, 940);
   // Topics, settings, backup
   await home(p); await p.click('[data-a=newtopic]'); await p.fill('#tn', '여행'); await shot(p, 'topic-new'); await p.click('[data-a=tput]');
   is('a new topic', (await p.locator('.film b').allTextContents()).at(-1), '여행');
   await hold(p, '.holder[data-id=t4]'); await touch(p, 'touchEnd'); await p.click('#menu [data-a=topicdel]'); await shot(p, 'topic-del'); await calls(p); await p.click('[data-a=topicgo]');
   is('a topic with documents gives them away first', (await calls(p)).map(c => c[0]), ['move', 'topics']);
   await p.click('#toast button'); is('undo brings the topic back', (await calls(p)).map(c => c[0]), ['topics', 'move']);
-  await p.click('[data-a=menu]'); await p.click('[data-a=settings]'); await p.click('[data-a=locks][data-v=true]'); await shot(p, 'settings');
+  await p.click('[data-a=menu]'); await p.click('[data-n=lock]'); await shot(p, 'settings');
   is('a lock can be turned on', [(await calls(p)).at(-1), await p.locator('[data-a=away]').count()], [['set', 'lock', 'true'], 3]);
   await home(p); await p.click('[data-a=menu]'); await p.click('#sheet [data-a=backup]'); await p.fill('#b1', 'short'); await p.click('[data-a=dobackup]');
   is('a short password is refused', (await p.textContent('#bw')).includes('8자'), true);
@@ -282,17 +285,19 @@ const is = (what, got, want) => {
   await p.evaluate(() => App.on('restore')); await p.fill('#r1', 'x'); await p.click('[data-a=dorestore]');
   await p.evaluate(() => App.on('restoreBad', '비밀번호가 달라요'));
   is('a wrong password can be tried again', await p.isVisible('#r1'), true);
-  await p.evaluate(() => App.on('restored', 2)); is('restored', await p.textContent('#toast span'), '서류 2개를 가져왔어요.');
+  await p.evaluate(() => App.on('restored', 2)); is('restored', await p.textContent('#toast span'), '2개 가져옴');
 
   await p.fill('#q', 'm0000'); is('search finds a number', await p.locator('#list .row').count(), 1);
-  await p.fill('#q', '없는 것'); is('search finds nothing', await p.locator('#list .empty').count(), 1);
+  await p.fill('#q', '없는 것'); is('search finds nothing', await p.locator('#list .none').count(), 1);
   await p.evaluate(() => { S.lock = true; refresh(); App.on('hide'); }); is('hidden when away, with a lock on', await p.evaluate(() => document.body.style.visibility), 'hidden');
   await p.evaluate(() => App.on('show', true)); is('kept when back', await p.inputValue('#q'), '없는 것');
   await p.evaluate(() => { toast('비밀 이름'); S.locked = true; App.on('show', false); }); await shot(p, 'lock');
   is('nothing stays on the page when locked', [await p.evaluate(() => document.querySelector('#left').innerHTML + document.querySelector('#sheet').innerHTML + thumbs.size), await p.isHidden('#toast')], ['0', true]);
   await p.click('[data-a=unlock]'); is('opens again', await p.isVisible('#left h1'), true);
 
-  p = await open(416, 940, { more: { broken: true } }); await shot(p, 'broken'); await p.click('[data-a=startover]'); await p.click('[data-a=startgo]');
+  };
+  const sizes = async () => {
+  let p = await open(416, 940, { more: { broken: true } }); await shot(p, 'broken'); await p.click('[data-a=startover]'); await p.click('[data-a=startgo]');
   is('a damaged box can start over from a backup', await calls(p), [['startOver']]);
   p = await open(416, 940, { more: { at: '["t1","b"]' } }); is('Android ended the app, and it opens where it was', await p.textContent('#left h2'), '여권 사본');
   p = await open(320, 560); await fits(p, 'small phone'); await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await fits(p, 'menu on a small phone');
@@ -308,12 +313,14 @@ const is = (what, got, want) => {
   p = await open(416, 940, {}, true); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await shot(p, 'doc-dark');
   p = await open(416, 940, {}, false, true); await p.click('.holder[data-id=t1]'); await p.waitForTimeout(400); await p.click('.row[data-id=b] strong'); await p.waitForTimeout(400); await p.evaluate(() => App.back()); await p.waitForTimeout(400);
   is('with motion on, screens still change', await p.textContent('#left h1'), '신분증');
-  for (const font of [1.3, 2]) {
-    p = await open(416, 940, {}, false, false, font); await shot(p, 'text-home' + font); await fits(p, `home with text ${font} times as large`);
+  };
+  const large = async font => {
+    const p = await open(416, 940, {}, false, false, font); await shot(p, 'text-home' + font); await fits(p, `home with text ${font} times as large`);
     is('no name is under the add button', await p.evaluate(() => { const l = document.querySelector('#left'); l.scrollTop = 1e6; const a = document.querySelector('#add').getBoundingClientRect(); return [...document.querySelectorAll('.film b')].every(b => { const r = b.getBoundingClientRect(); return r.right < a.left || r.bottom < a.top; }); }), true);
     await p.click('.holder[data-id=t1]'); await shot(p, 'text-topic' + font); await fits(p, 'topic'); await p.click('.row[data-id=b] strong'); await shot(p, 'text-doc' + font); await fits(p, 'document');
     await p.click('[data-a=docmenu]'); await shot(p, 'text-menu' + font); await fits(p, 'menu'); await back(p); await p.click('.vh [data-a=values]'); await shot(p, 'text-values' + font); await fits(p, 'values'); await back(p); await p.click('[data-a=editor]'); await p.waitForTimeout(100); await p.click('[data-t=hide]'); await shot(p, 'text-edit' + font);
   }
+  await Promise.all([main(), names(), putting(), rest(), sizes(), large(1.3), large(2)]);
   is('no page errors', errors, []);
   await browser.close();
   console.log(failed ? `${failed} failed` : 'all passed');

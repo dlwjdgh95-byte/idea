@@ -68,7 +68,7 @@ const Drag = {
   begin(el, at) {
     const box = el.closest('[data-sort]'), all = [...box.querySelectorAll('[data-hold]')];
     const across = box.scrollWidth > box.clientWidth + 1 && getComputedStyle(box).overflowX !== 'visible';
-    Object.assign(Drag, { el, box, all, at, now: at, pane: box.closest('.pane'), across, from: all.indexOf(el), slot: all.indexOf(el) });
+    Object.assign(Drag, { el, box, all, at, now: at, pane: box.closest('.pane,#sheet'), across, from: all.indexOf(el), slot: all.indexOf(el) });
     Drag.scroll0 = Drag.scrolled();
     Drag.rects = all.map(x => x.getBoundingClientRect());
     box.classList.add('sorting');

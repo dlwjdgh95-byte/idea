@@ -8,9 +8,14 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -43,6 +48,13 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private val work = Executors.newSingleThreadExecutor()
     private val vault get() = Vault.get(this)
+    /** Reads the letters, one document at a time, and never keeps the other work waiting. */
+    private val reading = Executors.newSingleThreadExecutor { Thread(it).apply { priority = Thread.MIN_PRIORITY } }
+    @Volatile private var visible = false
+    /** Photos that are still being laid flat. They are read after that. */
+    private val rough = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** The topic that was chosen in the share sheet, for what arrives next. */
+    @Volatile private var want = ""
     private val tips by lazy { getSharedPreferences("tips", MODE_PRIVATE) }
     private var ready = false
     /** Sentences that came before the page could show them. */
@@ -116,7 +128,9 @@ class MainActivity : Activity() {
         super.onStart()
         picking = false
         seen = true
+        visible = true
         tell("show", Session.open)
+        readOn()
     }
 
     override fun onResume() {
@@ -127,6 +141,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        visible = false
         tell("hide", null)
         draft = null
         Session.leave(if (picking) Session.AWAY_PICKING else Session.away)
@@ -141,16 +156,19 @@ class MainActivity : Activity() {
         if (isFinishing) Session.stopAsking()
         web.destroy()
         work.shutdown()
+        reading.shutdown()
         super.onDestroy()
     }
 
     private fun ask() = Session.ask(this) { ok ->
         if (ok) Session.unlock()
         tell("show", Session.open)
+        readOn()
     }
 
     private fun tell(what: String, data: Any?) = runOnUiThread {
         if (!ready && what == "say") waiting += data as String
+        if (!ready && what == "goto") at = JSONArray(listOf(data, null)).toString()
         if (ready && !isDestroyed) web.evaluateJavascript(
             "App.on(${JSONObject.quote(what)},${if (data is String) JSONObject.quote(data) else data.toString()})", null
         )
@@ -160,8 +178,52 @@ class MainActivity : Activity() {
     private fun later(sorry: String, f: () -> Unit) = work.execute {
         try { f() } catch (e: Throwable) {
             tell("busy", false)
-            tell("say", if (e is OutOfMemoryError) "파일이 너무 커요." else if (full()) FULL else sorry)
+            tell("say", if (e is OutOfMemoryError) "파일이 너무 커요" else if (full()) FULL else sorry)
         }
+    }
+
+    /** Reads what nobody has read yet, while the box is open and on the screen. */
+    private fun readOn() {
+        if (reading.isShutdown) return
+        reading.execute {
+            val notes = getSharedPreferences("reading", MODE_PRIVATE)
+            while (visible && Session.open && !isDestroyed) {
+                val d = runCatching { vault.unread(rough) }.getOrNull() ?: break
+                // The reader is not ours. If it took the whole app down with a file, that file is left alone.
+                val text = if (notes.getString("now", "") == d.blob) "" else {
+                    notes.edit().putString("now", d.blob).commit()
+                    try { Reader.read(vault.bytes(d.id), d) } catch (e: Throwable) { "" }
+                }
+                val kept = runCatching { vault.read(d.id, d.blob, text) }.isSuccess
+                notes.edit().clear().commit()
+                if (!kept) break
+                tell("read", d.id)
+            }
+        }
+    }
+
+    /** The topics stand in the share sheet of other apps, and in the menu of the app's icon. Not while a lock hides them. */
+    private fun publish() = runCatching {
+        val m = getSystemService(ShortcutManager::class.java)
+        if (Session.locks) return@runCatching m.removeAllDynamicShortcuts()
+        val all = vault.topics.take(minOf(4, m.maxShortcutCountPerActivity)).mapIndexed { i, t ->
+            ShortcutInfo.Builder(this, "t:" + t.id).setShortLabel(t.name).setLongLabel(t.name).setRank(i)
+                .setIcon(Icon.createWithAdaptiveBitmap(folder(Color.parseColor(t.color))))
+                .setCategories(setOf("com.docbox.vault.TOPIC")).setLongLived(true)
+                .setIntent(Intent(OPEN_TOPIC, null, this, MainActivity::class.java).putExtra("topic", t.id))
+                .build()
+        }
+        m.removeLongLivedShortcuts(m.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).map { it.id } - all.map { it.id }.toSet())
+        m.setDynamicShortcuts(all)
+    }
+
+    private fun folder(c: Int) = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888).also {
+        val g = Canvas(it)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        g.drawColor(Color.WHITE)
+        g.drawRoundRect(60f, 66f, 156f, 150f, 10f, 10f, p.apply { color = c; alpha = 110 })
+        g.drawRoundRect(60f, 66f, 72f, 150f, 6f, 6f, p.apply { alpha = 255 })
+        g.drawRect(72f, 142f, 150f, 150f, p)
     }
 
     private fun full() = noBackupFilesDir.usableSpace < LIMIT
@@ -171,6 +233,8 @@ class MainActivity : Activity() {
     private fun receive(i: Intent?) {
         // Opened again from the list of recent apps: that share was already handled.
         if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (i.action == OPEN_TOPIC) return tell("goto", i.getStringExtra("topic").orEmpty())
+        want = i.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.removePrefix("t:").orEmpty()
         val uris = when (i.action) {
             Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
@@ -183,25 +247,42 @@ class MainActivity : Activity() {
     private fun takeIn(uris: List<Uri>, after: () -> Unit = {}) {
         if (uris.isEmpty()) return
         tell("busy", true)
-        later("파일을 읽지 못했어요.") {
-            var got = 0
+        later("읽지 못한 파일이에요") {
+            val got = ArrayList<Doc>()
             var bad = 0
             var big = false
             for (u in uris) try {
                 val raw = contentResolver.openInputStream(u)!!.use { it.readNBytes(LIMIT + 1) }
                 if (raw.size > LIMIT) { big = true; bad++; continue }
                 if (raw.isEmpty()) throw IOException("empty")
-                vault.take(raw, nameOf(u), contentResolver.getType(u))
-                got++
+                got += vault.take(raw, nameOf(u), contentResolver.getType(u))
             } catch (e: Exception) { bad++ }
             after()
             tell("busy", false)
-            if (got > 0) tell("taken", got)
+            val photos = if (Session.tidy) got.filter { it.mime == "image/jpeg" || it.mime == "image/png" } else emptyList()
+            rough += photos.map { it.id }
+            if (got.isNotEmpty()) tell("taken", got.size)
             if (bad > 0) tell("say", when {
                 full() -> FULL
-                big -> "50MB가 넘는 파일은 넣을 수 없어요. ${bad}개가 빠졌어요."
-                else -> "${bad}개는 읽지 못해 빠졌어요."
+                big -> "50MB 넘는 파일 ${bad}개 빠짐"
+                else -> "못 읽은 파일 ${bad}개 빠짐"
             })
+            photos.forEach(::tidy)
+            readOn()
+        }
+    }
+
+    /** Lays a photographed sheet flat and makes it white. The photo itself stays as the original. */
+    private fun tidy(d: Doc) {
+        try {
+            // Someone was faster: it is gone, or was edited by hand.
+            if (vault.doc(d.id)?.blob != d.blob) return
+            val e = Corners.first(Pictures.decode(vault.bytes(d.id), 1200))
+            if (!e.empty) vault.edit(d.id, e.json(), 4000)
+        } catch (e: Throwable) { // the photo stays as it came
+        } finally {
+            rough -= d.id
+            tell("tidy", d.id)
         }
     }
 
@@ -219,7 +300,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION") startActivityForResult(i, code)
         } catch (e: Exception) {
             picking = false
-            tell("say", "이 기능을 여는 앱을 찾지 못했어요.")
+            tell("say", "여는 앱이 없어요")
         }
     }
 
@@ -239,17 +320,17 @@ class MainActivity : Activity() {
                 val to = data?.data ?: return
                 if (word == null) {
                     runCatching { DocumentsContract.deleteDocument(contentResolver, to) }
-                    return tell("say", "백업을 다시 시작해 주세요.")
+                    return tell("say", "백업을 다시 눌러 주세요")
                 }
                 tell("busy", true)
-                later("백업을 만들지 못했어요. 저장 공간을 확인해 주세요.") {
+                later("백업 실패. 저장 공간을 확인해 주세요") {
                     try {
                         val n = contentResolver.openOutputStream(to, "wt")!!.use { Backup.write(vault, word, it) }
                         contentResolver.openInputStream(to)!!.use { Backup.check(word, it.buffered()) }
                         vault.backedUpNow()
                         tell("busy", false)
                         tell("fresh", null)
-                        tell("say", "서류 ${n}개를 백업했어요.")
+                        tell("say", "${n}개 백업됨")
                     } catch (e: Throwable) {
                         runCatching { DocumentsContract.deleteDocument(contentResolver, to) }
                         throw e
@@ -278,9 +359,9 @@ class MainActivity : Activity() {
                 .put("backup", v.backedUp)
                 .put("tips", JSONArray(tips.all.keys.toList()))
                 .put("restoring", restoreFrom != null)
-                .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks)
+                .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks).put("tidy", Session.tidy)
                 .put("secure", Session.secure(this@MainActivity))
-                .put("at", at)
+                .put("at", at).put("want", want)
                 .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
                 .toString()
         } catch (e: Exception) {
@@ -294,7 +375,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startOver() = runOnUiThread {
             Session.ask(this@MainActivity) { ok ->
                 if (ok) try { Vault.startOver(this@MainActivity); Session.unlock(); tell("show", true); restorePick() }
-                catch (e: Exception) { tell("say", "새 보관함을 만들지 못했어요.") }
+                catch (e: Exception) { tell("say", "새 보관함을 만들지 못했어요") }
             }
         }
 
@@ -302,11 +383,12 @@ class MainActivity : Activity() {
             Session.settings(this@MainActivity).edit().apply {
                 when (name) {
                     "away" -> putLong(name, value.toLong().coerceIn(0, 600_000))
-                    "lock", "noShots" -> putBoolean(name, value == "true")
+                    "lock", "noShots", "tidy" -> putBoolean(name, value == "true")
                 }
             }.apply()
             Session.unlock() // whoever turns the lock on is already inside
             Session.load(this@MainActivity)
+            publish()
             runOnUiThread { applySettings() }
         }
 
@@ -324,9 +406,13 @@ class MainActivity : Activity() {
         @JavascriptInterface fun unbin(s: String) = opened { vault.unbin(ids(s)) }
 
         @JavascriptInterface fun at(s: String) { at = s }
+        /** The new files have their topic. */
+        @JavascriptInterface fun wanted() { want = "" }
 
         /** A hint was read, so it does not show again. */
         @JavascriptInterface fun tip(name: String) = tips.edit().putBoolean(name, true).apply()
+
+        @JavascriptInterface fun untip(name: String) = tips.edit().remove(name).apply()
 
         @JavascriptInterface fun buzz(what: String) = runOnUiThread {
             web.performHapticFeedback(when (what) {
@@ -338,21 +424,58 @@ class MainActivity : Activity() {
 
         /** [s] is {"0":{"s":[steps],"c":"color"}}, by page. */
         @JavascriptInterface fun editSave(id: String, s: String) = opened {
-            val d = vault.doc(id) ?: return@opened
-            val o = JSONObject(s)
-            val pages = o.keys().asSequence().associate { it.toInt() to Edit.of(o.getJSONObject(it)) }.filterValues { !it.empty }
+            vault.doc(id) ?: return@opened
             tell("busy", true)
-            later("고친 것을 저장하지 못했어요. 원래 서류는 그대로예요.") {
-                if (pages.isNotEmpty()) vault.replace(id, Edit.save(vault.bytes(id), d, pages))
+            later("저장 실패. 원래 서류는 그대로예요") {
+                vault.edit(id, s)
                 draft = null
                 tell("busy", false)
                 tell("edited", id)
+                readOn()
+            }
+        }
+        /** Puts what was just read into the box: [{"ids":[..],"n":name,"t":topic}]. Several ids become one document. */
+        @JavascriptInterface fun put(s: String) = opened {
+            tell("busy", true)
+            later("넣지 못했어요") {
+                val made = JSONArray(s).objects().map { o ->
+                    val all = ids(o.getJSONArray("ids").toString())
+                    val id = if (all.size > 1) vault.bind(all)?.id ?: all[0] else all[0]
+                    id.also { vault.commit(it, o.getString("n"), o.getString("t")) }
+                }
+                tell("busy", false)
+                tell("put", JSONArray(made).toString())
+                readOn()
+            }
+        }
+        /** The corners of the sheet on this page, for the person to correct. "" when none stands out. */
+        @JavascriptInterface fun corners(id: String, page: Int, s: String): String = opened {
+            runCatching { Corners.find(Edit.of(JSONObject(s)).on(base(id, page))) }.getOrNull()?.joinToString(",", "[", "]").orEmpty()
+        }
+        /** Several documents become one with pages. */
+        @JavascriptInterface fun bind(s: String, name: String) = opened {
+            tell("busy", true)
+            later("묶지 못했어요") {
+                val d = vault.bind(ids(s))
+                tell("busy", false)
+                if (d != null) { vault.edit(d.id, name, d.topic, d.memo); tell("bound", d.id) }
+                readOn()
+            }
+        }
+        /** [order] is the page numbers that stay, in their new order. */
+        @JavascriptInterface fun pages(id: String, order: String) = opened {
+            tell("busy", true)
+            later("쪽을 바꾸지 못했어요") {
+                vault.pages(id, JSONArray(order).let { a -> (0 until a.length()).map(a::getInt) })
+                tell("busy", false)
+                tell("edited", id)
+                readOn()
             }
         }
         @JavascriptInterface fun editStop() { draft = null }
-        @JavascriptInterface fun revert(id: String) = opened { vault.revert(id) }
+        @JavascriptInterface fun revert(id: String) = opened { vault.revert(id); readOn() }
 
-        @JavascriptInterface fun topics(s: String) = opened { vault.setTopics(JSONArray(s).objects().map(Vault::topicOf)) }
+        @JavascriptInterface fun topics(s: String) = opened { vault.setTopics(JSONArray(s).objects().map(Vault::topicOf)); publish() }
 
         @JavascriptInterface fun pick(how: String) = when (how) {
             "camera" -> {
@@ -389,7 +512,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun openWith(id: String) = opened {
             val d = live(JSONArray(listOf(id)).toString()).single()
             val i = Intent(Intent.ACTION_VIEW).setDataAndType(HandoutProvider.file(d), d.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            runOnUiThread { runCatching { startActivity(i) }.onFailure { tell("say", "이 파일을 여는 앱이 폰에 없어요.") } }
+            runOnUiThread { runCatching { startActivity(i) }.onFailure { tell("say", "여는 앱이 없어요") } }
         }
 
         /** "picture", "page" (the first page of a PDF, as a picture) or "file" (few apps take these). */
@@ -408,7 +531,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun download(s: String) = opened {
             val docs = live(s)
-            later("다운로드 폴더에 저장하지 못했어요.") {
+            later("다운로드 실패") {
                 for (d in docs) {
                     val v = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, d.file)
@@ -422,7 +545,7 @@ class MainActivity : Activity() {
                         contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                     } catch (e: Throwable) { contentResolver.delete(u, null, null); throw e }
                 }
-                tell("say", if (docs.size == 1) "다운로드 폴더에 저장했어요." else "${docs.size}개를 다운로드 폴더에 저장했어요.")
+                tell("say", if (docs.size == 1) "다운로드 폴더에 저장됨" else "${docs.size}개 다운로드 폴더에 저장됨")
             }
         }
 
@@ -438,22 +561,33 @@ class MainActivity : Activity() {
         @JavascriptInterface fun restore(word: String) = opened {
             val from = restoreFrom ?: return@opened
             tell("busy", true)
-            later("백업을 읽지 못했어요.") {
+            later("백업을 읽지 못했어요") {
                 val n = try {
                     contentResolver.openInputStream(from)!!.use { Backup.read(vault, word, it.buffered()) }
                 } catch (e: Seal.BadSeal) {
                     tell("busy", false)
-                    return@later tell("restoreBad", "비밀번호가 다르거나 파일이 손상됐어요.")
+                    return@later tell("restoreBad", "비밀번호가 다르거나 파일이 상했어요")
                 } catch (e: Backup.NotABackup) {
                     restoreFrom = null
                     tell("busy", false)
-                    return@later tell("say", "보관함 백업 파일이 아니에요.")
+                    return@later tell("say", "보관함 백업 파일이 아니에요")
                 }
                 restoreFrom = null
                 tell("busy", false)
                 tell("restored", n)
+                publish()
+                readOn()
             }
         }
+    }
+
+    /** The page an edit starts from, small. */
+    private fun base(id: String, page: Int): Bitmap {
+        val d = vault.doc(id)!!.base
+        val name = "${d.blob}/$page"
+        return draft?.takeIf { it.first == name }?.second ?: vault.blob(d.blob).use { it.readBytes() }.let { raw ->
+            if (d.mime == "application/pdf") Pictures.page(raw, page, PREVIEW).bitmap else Pictures.decode(raw, PREVIEW)
+        }.also { draft = name to it }
     }
 
     // The page's own files. Every other address is refused, and the app has no internet permission anyway.
@@ -477,9 +611,11 @@ class MainActivity : Activity() {
                     "app.css" -> reply("text/css", assets.open("app.css").readBytes())
                     "app.js" -> reply("text/javascript", assets.open("app.js").readBytes())
                     "touch.js" -> reply("text/javascript", assets.open("touch.js").readBytes())
+                    "read.js" -> reply("text/javascript", assets.open("read.js").readBytes())
                     "edit.js" -> reply("text/javascript", assets.open("edit.js").readBytes())
                     "t" -> if (Session.open) reply("image/jpeg", vault.thumb(p[1])!!) else none()
                     "e" -> if (Session.open) reply("image/jpeg", preview(p[1], p[2].toInt(), url.getQueryParameter("s"))) else none()
+                    "s" -> if (Session.open) reply("image/jpeg", Pictures.render(vault.bytes(p[1]), p[3].toInt(), 360).jpg) else none()
                     "p" -> {
                         val d = vault.doc(p[1])!!
                         when {
@@ -495,12 +631,7 @@ class MainActivity : Activity() {
 
         /** /e/ID/PAGE?s=EDIT: the page as it would be saved, but small. */
         private fun preview(id: String, page: Int, s: String?): ByteArray {
-            val d = vault.doc(id)!!
-            val name = "${d.blob}/$page"
-            val base = draft?.takeIf { it.first == name }?.second ?: vault.bytes(id).let { raw ->
-                if (d.mime == "application/pdf") Pictures.page(raw, page, PREVIEW).bitmap else Pictures.decode(raw, PREVIEW)
-            }.also { draft = name to it }
-            return Pictures.jpg(Edit.of(s?.let(::JSONObject)).on(base), 85)
+            return Pictures.jpg(Edit.of(s?.let(::JSONObject)).on(base(id, page)), 85)
         }
 
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
@@ -508,6 +639,7 @@ class MainActivity : Activity() {
         override fun onPageFinished(v: WebView, url: String) {
             ready = true
             tell("show", Session.open)
+            work.execute { publish() }
             if (waiting.isNotEmpty()) tell("say", waiting.distinct().joinToString(" "))
             waiting.clear()
         }
@@ -521,9 +653,10 @@ class MainActivity : Activity() {
 
     private companion object {
         const val HOME = "https://box.local"
+        const val OPEN_TOPIC = "com.docbox.vault.OPEN_TOPIC"
         const val LIMIT = 50 * 1024 * 1024
         const val PREVIEW = 1500
-        const val FULL = "폰의 저장 공간이 모자라요. 자리를 비운 뒤 다시 해 주세요."
+        const val FULL = "폰 저장 공간이 모자라요"
         const val CAMERA = 1
         const val PICK = 2
         const val BACKUP = 3

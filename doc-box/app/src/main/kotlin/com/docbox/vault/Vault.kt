@@ -37,9 +37,15 @@ data class Doc(
     val orig: Blob? = null,
     /** Found again after the list was damaged, so its name is not known. */
     val lost: Boolean = false,
+    /** What is written in it, or null while nobody has read it yet. */
+    val text: String? = null,
+    /** The edits that make this file out of [orig], by page, so that they can be changed later. Null when they are not known. */
+    val steps: String? = null,
 ) {
     val now get() = Blob(blob, mime, ext, size, pages, w, h, thumb)
-    fun with(b: Blob) = copy(blob = b.name, mime = b.mime, ext = b.ext, size = b.size, pages = b.pages, w = b.w, h = b.h, thumb = b.thumb)
+    fun with(b: Blob) = copy(blob = b.name, mime = b.mime, ext = b.ext, size = b.size, pages = b.pages, w = b.w, h = b.h, thumb = b.thumb, text = null, steps = null)
+    /** What an edit starts from. */
+    val base get() = if (steps != null && orig != null) with(orig) else this
     val blobs get() = listOfNotNull(now, orig)
     val file: String get() = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().trim('.').take(80).ifEmpty { "서류" } + "." + ext
 }
@@ -190,15 +196,24 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
     private fun erase(b: Blob) = b.names.forEach { File(files, it).delete() }
 
     /** Puts an edited file in the place of a document's file. The first original stays beside it. */
-    fun replace(id: String, l: Looked) {
+    fun replace(id: String, l: Looked, steps: String? = null) {
         val b = store(newId(), l)
         val old = synchronized(this) {
             val d = doc(id)
             if (d == null) { erase(b); return }
-            change(listOf(id)) { it.with(b).copy(orig = d.orig ?: d.now) }
+            change(listOf(id)) { it.with(b).copy(orig = d.orig ?: d.now, steps = steps) }
             d
         }
         if (old.orig != null) erase(old.now)
+    }
+
+    /** Makes a document out of its original and these edits. Without any it is the original again. */
+    fun edit(id: String, steps: String, longest: Int = 6000) {
+        val d = doc(id) ?: return
+        val pages = Edit.pages(steps)
+        if (pages.isEmpty()) return if (d.steps != null) revert(id) else Unit
+        val b = d.base
+        replace(id, Edit.save(blob(b.blob).use { it.readBytes() }, b, pages, longest), steps)
     }
 
     /** Takes back every edit. */
@@ -209,6 +224,51 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             d
         }
         erase(old.now)
+    }
+
+    /** Puts several documents together as one PDF, a page for each picture, in this order. They go to the bin. */
+    fun bind(ids: List<String>): Doc? {
+        val from = ids.distinct().mapNotNull(::doc).filter { it.pages > 0 }
+        if (from.size < 2) return null
+        val pdf = PicturePdf()
+        from.forEach { d -> PicturePdf.pagesOf(bytes(d.id), d).forEach(pdf::add) }
+        val b = store(newId(), pdf.look())
+        val first = from[0]
+        val one = Doc(
+            b.name, first.topic, first.name, b.mime, b.ext, b.size, b.pages, b.w, b.h, b.thumb,
+            memo = from.flatMap { it.memo }.distinct(), pin = first.pin, rank = first.rank, added = System.currentTimeMillis(), stage = first.stage,
+            text = from.takeIf { all -> all.all { it.text != null } }?.joinToString("\n") { it.text!! }?.take(Reader.MOST)
+        )
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            val gone = from.map { it.id }.toSet()
+            // Pictures that were never put in the box are still where they came from.
+            val at = _docs.indexOfFirst { it.id == first.id }
+            save(docs = _docs.flatMapIndexed { i, d ->
+                val rest = if (d.id !in gone) listOf(d) else if (d.stage == "new") emptyList() else listOf(d.copy(stage = "bin", binned = now))
+                if (i == at) listOf(one) + rest else rest
+            })
+        }
+        from.filter { it.stage == "new" }.forEach { d -> d.blobs.forEach(::erase) }
+        return one
+    }
+
+    /** Keeps only these pages of a PDF, in this order. */
+    fun pages(id: String, order: List<Int>) {
+        val d = doc(id) ?: return
+        val all = PicturePdf.pagesOf(bytes(id), d).toList()
+        val pdf = PicturePdf()
+        order.distinct().mapNotNull(all::getOrNull).ifEmpty { return }.forEach(pdf::add)
+        replace(id, pdf.look())
+    }
+
+    /** The next document nobody has read, the newest first. */
+    fun unread(not: Set<String> = emptySet()): Doc? =
+        synchronized(this) { _docs.firstOrNull { it.text == null && it.pages > 0 && it.stage != "bin" && it.id !in not } }
+
+    /** Keeps what was read in the file [blob], unless the document has another file by now. */
+    fun read(id: String, blob: String, text: String) = synchronized(this) {
+        if (doc(id)?.blob == blob) change(listOf(id)) { it.copy(text = text) }
     }
 
     private fun change(ids: Collection<String>, f: (Doc) -> Doc) =
@@ -352,7 +412,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             .put("id", d.id).put("t", d.topic).put("n", d.name).put("mime", d.mime).put("f", d.ext).put("size", d.size)
             .put("pages", d.pages).put("w", d.w).put("h", d.h).put("thumb", d.thumb).put("pin", d.pin)
             .put("added", d.added).put("stage", d.stage).put("rank", d.rank).put("binned", d.binned).put("k", d.blob)
-            .apply { d.orig?.let { put("o", json(it)) }; if (d.lost) put("lost", true) }
+            .apply { d.orig?.let { put("o", json(it)) }; if (d.lost) put("lost", true); d.text?.let { put("x", it) }; d.steps?.let { put("e", it) } }
             .put("m", JSONArray(d.memo.map { JSONArray(listOf(it.first, it.second)) }))
 
         fun docOf(o: JSONObject) = Doc(
@@ -361,7 +421,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             o.getInt("pages"), maxOf(1, o.getInt("w")), maxOf(1, o.getInt("h")), o.getBoolean("thumb"),
             memoOf(o.optJSONArray("m")), o.optBoolean("pin"), o.optLong("added"), o.optString("stage"),
             o.optInt("rank"), o.optLong("binned"), o.optString("k").ifEmpty { o.getString("id") }, o.optJSONObject("o")?.let(::blobOf),
-            o.optBoolean("lost")
+            o.optBoolean("lost"), if (o.has("x")) o.getString("x") else null, if (o.has("e")) o.getString("e") else null
         )
 
         private fun json(b: Blob): JSONObject = JSONObject()

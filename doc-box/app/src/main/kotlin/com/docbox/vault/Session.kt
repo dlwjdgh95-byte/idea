@@ -25,6 +25,9 @@ object Session {
         private set
     @Volatile var noShots = false
         private set
+    /** New photos of paper are laid flat and made white by themselves. */
+    @Volatile var tidy = true
+        private set
 
     fun settings(c: Context): SharedPreferences = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -32,6 +35,7 @@ object Session {
     fun load(c: Context) = settings(c).run {
         locks = getBoolean("lock", false)
         noShots = getBoolean("noShots", false)
+        tidy = getBoolean("tidy", true)
         away = getLong("away", 60_000L)
     }
 

@@ -31,7 +31,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.random.Random
 
 /** Stands in for the phone's key store, which exists only on a phone. */
-private object PlainWrap : KeyWrap {
+internal object PlainWrap : KeyWrap {
     override fun wrap(plain: ByteArray) = plain.map { (it.toInt() xor 0x5a).toByte() }.toByteArray()
     override fun unwrap(wrapped: ByteArray) = wrap(wrapped)
 }

@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
  */
 class Edit(private val steps: List<List<Any>>, private val color: String) {
     val empty get() = steps.isEmpty() && color.isEmpty()
+    fun json(): String = JSONObject().put("0", JSONObject().put("s", JSONArray(steps.map { JSONArray(it) })).put("c", color)).toString()
 
     fun on(start: Bitmap): Bitmap {
         var b = start
@@ -90,8 +91,12 @@ class Edit(private val steps: List<List<Any>>, private val color: String) {
         val light = Array(3) { ch ->
             var a = FloatArray(px.size) { (px[it] shr (16 - 8 * ch) and 255).toFloat() }
             repeat(3) { a = around(a, sw, sh) { v, n -> max(v, n) } }
+            // A dark photo or stamp on the page is not a shadow, so its surroundings count too.
+            var wide = a
+            repeat(12) { wide = around(wide, sw, sh) { v, n -> max(v, n) } }
+            repeat(8) { wide = around(wide, sw, sh, mean = true) { v, n -> v + n } }
             repeat(3) { a = around(a, sw, sh, mean = true) { v, n -> v + n } }
-            a
+            FloatArray(a.size) { max(a[it], wide[it] * .72f) }
         }
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val row = IntArray(w)
@@ -136,18 +141,25 @@ class Edit(private val steps: List<List<Any>>, private val color: String) {
             }, o.optString("c")
         )
 
+        /** {"0":{"s":[steps],"c":"color"}}, by page. Pages without a change are left out. */
+        fun pages(s: String): Map<Int, Edit> = JSONObject(s).let { o ->
+            o.keys().asSequence().associate { it.toInt() to of(o.getJSONObject(it)) }.filterValues { !it.empty }
+        }
+
         /** The whole document with its edits. [pages] is keyed by page number. A PDF becomes a PDF of pictures. */
-        fun save(raw: ByteArray, d: Doc, pages: Map<Int, Edit>): Looked {
+        fun save(raw: ByteArray, d: Doc, pages: Map<Int, Edit>, longest: Int = 6000): Looked {
             if (d.mime == "application/pdf") {
                 val pdf = PicturePdf()
-                for (i in 0 until d.pages) {
-                    val p = Pictures.page(raw, i, 2400)
-                    val b = (pages[i] ?: NONE).on(p.bitmap)
-                    pdf.add(Pictures.jpg(b, 88), b.width, b.height, b.width / p.scale, b.height / p.scale)
+                PicturePdf.pagesOf(raw, d).forEachIndexed { i, p ->
+                    val e = pages[i]
+                    if (e == null || e.empty) return@forEachIndexed pdf.add(p)
+                    val b = e.on(Pictures.decode(p.jpg, 6000))
+                    val k = p.w / p.pw
+                    pdf.add(PicturePdf.Page(Pictures.jpg(b, 88), b.width, b.height, b.width / k, b.height / k))
                 }
-                return Pictures.look(pdf.done(), d.file, d.mime)
+                return pdf.look()
             }
-            val b = (pages[0] ?: NONE).on(Pictures.decode(raw, 6000))
+            val b = (pages[0] ?: NONE).on(Pictures.decode(raw, longest))
             val png = d.mime == "image/png"
             val out = if (png) ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() else Pictures.jpg(b, 94)
             return Pictures.look(out, d.file, d.mime)
@@ -157,11 +169,49 @@ class Edit(private val steps: List<List<Any>>, private val color: String) {
 
 /** Writes a PDF whose pages are JPG pictures. The pictures go in as they are, without losing quality again. */
 class PicturePdf {
+    /** A JPG, its size in pixels, and the size of the page in points. */
+    class Page(val jpg: ByteArray, val w: Int, val h: Int, val pw: Float, val ph: Float)
+
+    fun add(p: Page) = add(p.jpg, p.w, p.h, p.pw, p.ph)
+
+    companion object {
+        private const val A4 = 842f
+        private val HEAD = Regex("""/MediaBox\[0 0 ([\d.]+) ([\d.]+)]/Resources<</XObject<</I \d+ 0 R>>>>/Contents \d+ 0 R>>\nendobj\n\d+ 0 obj\n<</Type/XObject/Subtype/Image/Width (\d+)/Height (\d+)/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length (\d+)>>\nstream\n""")
+
+        /** The pages of any document as pictures. Those of a PDF written here come out as they went in. */
+        fun pagesOf(raw: ByteArray, d: Doc): Sequence<Page> =
+            if (d.mime != "application/pdf") sequence {
+                val b = Pictures.decode(raw, 4000)
+                val k = maxOf(b.width, b.height) / A4
+                yield(Page(Pictures.jpg(b, 90), b.width, b.height, b.width / k, b.height / k))
+            } else own(raw)?.takeIf { it.size == d.pages }?.asSequence() ?: (0 until d.pages).asSequence().map { i ->
+                Pictures.page(raw, i, 2400).let { p -> Page(Pictures.jpg(p.bitmap, 88), p.bitmap.width, p.bitmap.height, p.bitmap.width / p.scale, p.bitmap.height / p.scale) }
+            }
+
+        private fun own(raw: ByteArray): List<Page>? {
+            val s = String(raw, Charsets.ISO_8859_1)
+            if (!s.startsWith(START)) return null
+            val out = ArrayList<Page>()
+            var at = START.length
+            while (true) {
+                val m = HEAD.find(s, at)?.takeIf { it.range.first - at < 200 } ?: break
+                val (pw, ph, w, h, n) = m.destructured
+                val from = m.range.last + 1
+                if (from + n.toInt() > raw.size) return null
+                out += Page(raw.copyOfRange(from, from + n.toInt()), w.toInt(), h.toInt(), pw.toFloat(), ph.toFloat())
+                at = from + n.toInt()
+            }
+            return out
+        }
+
+        private const val START = "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n"
+    }
+
     private val out = ByteArrayOutputStream()
     private val at = ArrayList<Int>()
     private var pages = 0
 
-    init { put("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n") }
+    init { put(START) }
 
     private fun put(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
 
@@ -184,6 +234,9 @@ class PicturePdf {
         val draw = "$x 0 0 $y 0 0 cm /I Do"
         obj(n + 2) { put("<</Length ${draw.length}>>\nstream\n$draw\nendstream") }
     }
+
+    /** The finished PDF. How many pages it has is known here, whatever the phone's own reader makes of it. */
+    fun look(): Looked = Pictures.look(done(), "", "application/pdf").run { Looked(bytes, mime, ext, this@PicturePdf.pages, w, h, thumb) }
 
     fun done(): ByteArray {
         obj(1) { put("<</Type/Catalog/Pages 2 0 R>>") }

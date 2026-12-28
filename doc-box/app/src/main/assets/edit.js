@@ -11,15 +11,16 @@ const TOOLS = [['turn', 'turn', '돌리기'], ['crop', 'crop', '자르기'], ['f
 const RATIOS = [['자유', 0], ['여권 사진', 35 / 45], ['반명함', 3 / 4], ['신분증', 85.6 / 54], ['정사각', 1]];
 const TINTS = [['', '원래 색'], ['clear', '선명하게'], ['paper', '흰 종이'], ['gray', '흑백']];
 const HELP = {
-  crop: '모서리나 가운데를 끌어 남길 곳을 정하세요.',
-  flat: '비뚤게 찍힌 서류의 네 귀퉁이에 점을 맞추면 반듯하게 펴져요.',
-  hide: '가릴 곳을 손가락으로 그으세요. 두 손가락으로 키우면 작은 번호도 가리기 쉬워요.',
+  flat: '네 귀퉁이에 점 맞추기',
+  hide: '가릴 곳 긋기',
 };
 
 const Edit = {
   d: null,
   open(d) {
-    Object.assign(Edit, { d, page: 0, pages: {}, done: [], tool: null, box: null });
+    // What was done before can be changed again: the edits are kept beside the original.
+    Object.assign(Edit, { d, page: 0, pages: d.e ? JSON.parse(d.e) : {}, done: [], tool: null, box: null, again: null });
+    Edit.was = Edit.sum();
     scene(`<div class="ebar"><button class="ib" data-a="eclose" aria-label="닫기">${ic('x')}</button><h2>편집</h2>
       <button class="ib" data-a="eundo" aria-label="하나 되돌리기">${ic('undo')}</button><button class="btn" data-a="esave">저장</button></div>
       <div id="stage"><div class="wrap"><img alt="" draggable="false"><div id="over"></div></div></div>
@@ -29,7 +30,8 @@ const Edit = {
     Edit.show();
   },
   now: () => Edit.pages[Edit.page] ||= { s: [], c: '' },
-  changed: () => Object.values(Edit.pages).some(p => p.s.length || p.c),
+  sum: () => JSON.stringify(Object.entries(Edit.pages).filter(([, p]) => p.s.length || p.c)),
+  changed: () => Edit.sum() !== Edit.was,
 
   /** Asks the phone for the page as it is now. */
   show() {
@@ -44,7 +46,7 @@ const Edit = {
       $('#stage').classList.remove('wait');
       Edit.fit(); Edit.tools();
     };
-    next.onerror = () => { if (n === Edit.n && Edit.d) { $('#stage').classList.remove('wait'); toast('이 쪽을 그리지 못했어요.'); } };
+    next.onerror = () => { if (n === Edit.n && Edit.d) { $('#stage').classList.remove('wait'); toast('그리지 못한 쪽이에요'); } };
     next.src = `/e/${Edit.d.id}/${Edit.page}?s=${encodeURIComponent(JSON.stringify(p))}`;
     const n1 = $('.pager span');
     if (n1) n1.textContent = `${Edit.page + 1} / ${Edit.d.pages}`;
@@ -66,7 +68,7 @@ const Edit = {
     const u = Edit.done.pop();
     if (!u) return;
     Edit.page = u.page;
-    if ('c' in u) Edit.now().c = u.c; else Edit.now().s.pop();
+    if ('c' in u) Edit.now().c = u.c; else if (u.s) Edit.now().s = u.s; else Edit.now().s.pop();
     Edit.show();
   },
 
@@ -75,20 +77,31 @@ const Edit = {
   turnTo(page) { Edit.settle(); Edit.page = page; Edit.view = { s: 1, x: 0, y: 0 }; Edit.show(); },
 
   pick(t) {
+    const p = Edit.now(), i = p.s.findIndex(x => x[0] === 'flat'), was = Edit.again;
+    if (was) { p.s = was.s; Edit.again = null; }
     Edit.tool = t;
     Edit.touched = false;
     Edit.ratio = 0;
-    Edit.box = t === 'crop' ? [.06, .06, .88, .88] : t === 'flat' ? [.1, .1, .9, .1, .9, .9, .1, .9] : t === 'hide' ? [] : null;
+    Edit.box = t === 'crop' ? [.06, .06, .88, .88] : t === 'flat' ? Edit.corners() : t === 'hide' ? [] : null;
     $('#over').innerHTML = '';
+    // Laid flat before: its corners come back to be corrected. A black bar would then sit elsewhere, so with one this is a new step.
+    if (t === 'flat' && i >= 0 && !p.s.slice(i).some(x => x[0] === 'hide')) {
+      Edit.again = { s: p.s, i };
+      Edit.box = p.s[i].slice(1);
+      p.s = p.s.slice(0, i);
+      return Edit.show();
+    }
+    if (was) return Edit.show();
     if (t) Edit.draw();
     Edit.tools();
   },
+  corners() { const a = Phone.corners(Edit.d.id, Edit.page, JSON.stringify(Edit.now())); return a ? JSON.parse(a) : [.1, .1, .9, .1, .9, .9, .1, .9]; },
   tools() {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
     $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.tool;
     $('[data-a=esave]').disabled = !Edit.changed() && !Edit.touched;
     const t = Edit.tool, go = l => `<button class="btn" data-a="eapply" ${t === 'hide' && !Edit.box.length ? 'disabled' : ''}>${l}</button>`;
-    $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로 되돌리기</button>' : '')
+    $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로</button>' : '')
       : t === 'tint' ? `<div class="tags">${TINTS.map(([c, l]) => `<button class="tag" data-a="etint" data-c="${c}" aria-pressed="${Edit.now().c === c}">${l}</button>`).join('')}</div>`
         : t === 'crop' ? `<div class="tags">${RATIOS.map(([l, r]) => `<button class="tag" data-a="eratio" data-r="${r}" aria-pressed="${Edit.ratio === r}">${l}</button>`).join('')}</div>${go('자르기')}`
           : `<p>${HELP[t]}</p>${go(t === 'flat' ? '펴기' : '가리기')}`;
@@ -201,6 +214,14 @@ const Edit = {
   },
   apply() {
     const b = Edit.box, t = Edit.tool, r = n => Math.round(n * 1e5) / 1e5;
+    if (Edit.again) {
+      const { s, i } = Edit.again;
+      Edit.again = null;
+      Edit.now().s = [...s.slice(0, i), ['flat', ...b.map(r)], ...s.slice(i + 1)];
+      Edit.done.push({ page: Edit.page, s });
+      Edit.pick(null);
+      return Edit.show();
+    }
     if (t !== 'hide') return Edit.add([t, ...b.map(r)]);
     b.forEach(x => { Edit.now().s.push(['hide', ...x.map(r)]); Edit.done.push({ page: Edit.page }); });
     Edit.pick(null); Edit.show();
@@ -209,7 +230,7 @@ const Edit = {
     if (Edit.tool) return Edit.pick(null);
     if (Edit.changed() && !Edit.sure) {
       Edit.sure = true; setTimeout(() => { Edit.sure = false; }, 3500);
-      return toast('고친 것을 버리려면 한 번 더 누르세요.');
+      return toast('한 번 더 누르면 버려요');
     }
     Edit.sure = false;
     Phone.editStop(); Scene.close();
@@ -219,7 +240,7 @@ const Edit = {
     const pdf = Edit.d.mime === 'application/pdf';
     if (pdf && !Edit.told) {
       Edit.told = true;
-      return sheet(`<h2>PDF를 고쳐 저장할까요?</h2><p class="s">고친 PDF는 쪽마다 그림이 되어 글자를 끌어 고를 수 없어요. 원본은 남겨 두니 언제든 되돌릴 수 있어요.</p><button class="btn w" data-a="esave">저장</button>`);
+      return sheet(`<h2>PDF 저장</h2><p class="s">고친 쪽은 그림이 돼요. 원본은 남아요.</p><button class="btn w" data-a="esave">저장</button>`);
     }
     Edit.told = false;
     shut();
@@ -258,23 +279,24 @@ function expiry(d) {
   const m = d.m.find(([k, v]) => /만료|유효|expir/i.test(k) && dateOf(v));
   if (!m) return null;
   const [y, mo, da] = dateOf(m[1]), left = Math.ceil((new Date(y, mo - 1, da) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-  return { text: left < 0 ? '기간이 끝났어요' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}.${mo}.${da} 만료`, soon: left <= 183 };
+  return { text: left < 0 ? '만료됨' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}.${mo}.${da} 만료`, soon: left <= 183 };
 }
 
 const Values = {
   d: null,
   open(d) {
     Values.d = d;
-    Values.was = JSON.stringify(d.m);
     scene(`<div class="ebar"><button class="ib" data-a="vclose" aria-label="닫기">${ic('x')}</button><h2>값 적기</h2><button class="btn" data-a="vsave">저장</button></div>
-      <div class="look">${d.pages ? pagesOf(d) : `<p class="empty">미리 볼 수 없는 파일이에요.</p>`}</div>
-      <div id="vals"><div id="rows"></div><p class="s">누르면 칸이 생겨요. 사진은 두 손가락으로 키울 수 있어요.</p><div class="tags" id="pre"></div></div>`, Values.leave, 'viewing');
-    (d.m.length ? d.m : []).forEach(([k, v]) => Values.row(k, v));
+      <div class="look">${d.pages ? pagesOf(d) : `${none('file', '')}`}</div>
+      <div id="vals"><div id="rows"></div><div class="tags" id="pre"></div></div>`, Values.leave, 'viewing');
+    d.m.forEach(([k, v]) => Values.row(k, v));
+    Read.offer(d).forEach(([k, v, sure]) => Values.row(k, v, false, sure ? 'yes' : 'ask'));
+    Values.was = JSON.stringify(Values.read());
     Values.presets();
   },
-  row(k = '', v = '', focus) {
+  row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
-    r.className = 'vr';
+    r.className = `vr ${read}`;
     r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="값의 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="이 칸 지우기">${ic('x')}</button>`;
     r.querySelectorAll('input').forEach(i => { i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('autocorrect', 'off'); });
     const [a, b] = r.querySelectorAll('input');
@@ -290,11 +312,11 @@ const Values = {
   },
   read: () => [...document.querySelectorAll('#rows .vr')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([, v]) => v),
   write() { const d = Values.d; Phone.edit(d.id, d.n, d.t, JSON.stringify(Values.read())); },
-  save() { Values.write(); Scene.close(); refresh(); toast('적어 두었어요.'); },
+  save() { Values.write(); Scene.close(); refresh(); toast('저장됨'); },
   leave() {
     if (JSON.stringify(Values.read()) !== Values.was && !Values.sure) {
       Values.sure = true; setTimeout(() => { Values.sure = false; }, 3500);
-      return toast('적은 것을 버리려면 한 번 더 누르세요.');
+      return toast('한 번 더 누르면 버려요');
     }
     Values.sure = false;
     Scene.close();
