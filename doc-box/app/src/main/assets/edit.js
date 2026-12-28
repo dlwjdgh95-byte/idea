@@ -89,10 +89,12 @@ const Edit = {
       return Edit.show();
     }
     if (was) return Edit.show();
+    // Corners that were found count as set, so going on or saving lays the page flat. Without any the person has to set them.
+    if (t === 'flat') Edit.touched = Edit.found;
     if (t) Edit.draw();
     Edit.tools();
   },
-  corners() { const a = Phone.corners(Edit.d.id, Edit.page, JSON.stringify(Edit.now())); return a ? JSON.parse(a) : [.1, .1, .9, .1, .9, .9, .1, .9]; },
+  corners() { const a = Phone.corners(Edit.d.id, Edit.page, JSON.stringify(Edit.now())); Edit.found = !!a; return a ? JSON.parse(a) : [.1, .1, .9, .1, .9, .9, .1, .9]; },
   tools() {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
     $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.touched;
@@ -279,11 +281,12 @@ const Values = {
       <div class="look">${d.pages ? pagesOf(d) : `${none('file', '')}`}</div>
       <div id="vals"><div id="rows"></div><div class="tags" id="pre"></div></div>`, Values.leave, 'viewing');
     d.m.forEach(([k, v]) => Values.row(k, v));
+    Values.offered = Read.offer(d).map(x => x[0]);
     Read.offer(d).forEach(([k, v, sure]) => Values.row(k, v, false, sure ? 'yes' : 'ask'));
     Values.was = JSON.stringify(Values.read());
     Values.presets(); Values.check();
   },
-  check() { const b = $('[data-a=vsave]'); if (b) b.disabled = JSON.stringify(Values.read()) === JSON.stringify(Values.d.m); },
+  check() { const b = $('[data-a=vsave]'); const now = JSON.stringify(Values.read()); if (b) b.disabled = now === JSON.stringify(Values.d.m) && now === Values.was; },
   row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
     r.className = `vr ${read}`;
@@ -303,7 +306,10 @@ const Values = {
   read: () => [...document.querySelectorAll('#rows .vr')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([, v]) => v),
   write() {
     const d = get(Values.d.id) || Values.d; // a name may have been read in the meantime
-    Phone.edit(d.id, d.n, d.t, JSON.stringify(Values.read()));
+    const a = Values.read(), no = 'no' + d.k;
+    Phone.edit(d.id, d.n, d.t, JSON.stringify(a));
+    // What was read and taken out here is not offered again.
+    if (!tips.includes(no) && Values.offered.some(k => !a.some(x => x[0] === k))) { Phone.tip(no); tips.push(no); }
   },
   save() { Values.write(); Scene.close(); refresh(); toast('저장됨'); },
   leave() {

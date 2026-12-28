@@ -255,7 +255,7 @@ function draw() {
   fab();
   $('#pick').hidden = !sel;
   if (sel) $('#pick').innerHTML = `<span>${sel.size}개</span>` + [['mshare', 'share', '공유'], ['msave', 'save', '다운로드'], ['mbind', 'bind', '묶기'], ['mmove', 'topic', '옮기기'], ['mdel', 'bin', '지우기']]
-    .map(([a, i, l]) => `<button data-a="${a}" ${(a === 'mbind' ? bindable().length > 1 : sel.size) ? '' : 'disabled'}>${ic(i)}<span>${l}</span></button>`).join('');
+    .map(([a, i, l]) => `<button data-a="${a}" ${(a === 'mbind' ? bindable().length > 1 && bindable().length === sel.size : sel.size) ? '' : 'disabled'}>${ic(i)}<span>${l}</span></button>`).join('');
 }
 
 /** The put-in button stands aside while choosing, searching or reading one, and where its three ways are open already. */
@@ -312,7 +312,7 @@ function docMenu(d, held) {
     + (d.pages ? mi('editor', 'tune', '편집', id) : '')
     + (d.x ? mi('words', 'text', '글자', id) : '')
     + mi('edit', 'tag', '이름·주제', id)
-    + mi('pin', 'pin', d.pin ? '고정 풀기' : '고정', id)
+    + mi('pin', 'pin', d.pin ? '고정 풀기' : '고정', id + (d.pin ? ' class="on"' : ''))
     + (home && d.pin || topic === d.t ? steps(topic ? 'docs' : 'pins', d.id) : '')
     + more + mi('del', 'bin', '지우기', id);
 }
@@ -609,7 +609,7 @@ const backupForm = () => sheet(`<h2>백업</h2>
   <label for="b2">한 번 더</label><input id="b2" type="password" autocomplete="new-password">
   <p class="warn">${ic('warn')}잊으면 되살릴 수 없어요</p><button class="btn w" data-a="dobackup">드라이브나 PC에 저장</button>`, { kind: 'backup' });
 
-const restoreForm = bad => sheet(`<h2>백업에서 가져오기</h2><label for="r1">백업 비밀번호</label><input id="r1" type="password" autocomplete="off"><p class="warn">${esc(bad || '')}</p><button class="btn w" data-a="dorestore">가져오기</button>`, { kind: 'restore' });
+const restoreForm = () => sheet(`<h2>백업에서 가져오기</h2><label for="r1">백업 비밀번호</label><input id="r1" type="password" autocomplete="off"><button class="btn w" data-a="dorestore">가져오기</button>`, { kind: 'restore' });
 
 // A document on the whole screen, with its values at hand
 
@@ -751,7 +751,7 @@ const DO = {
   words: (b, d) => wordsSheet(d),
   word: b => { Phone.copyText(b.textContent); flash(b); },
   allwords: (b, d) => { Phone.copyText(d.x.replaceAll('\t', ' ')); toast('모두 복사됨'); },
-  fyes: (b, d) => { Phone.edit(d.id, d.n, d.t, JSON.stringify([...d.m, ...Read.offer(d).map(([k, v]) => [k, v])])); Phone.buzz('done'); refresh(); },
+  fyes: (b, d) => { Phone.edit(d.id, d.n, d.t, JSON.stringify([...d.m, ...Read.offer(d).map(([k, v]) => [k, v])])); Phone.buzz('done'); refresh(); toast('저장됨'); },
   fno: (b, d) => { Phone.tip('no' + d.k); tips.push('no' + d.k); valsAgain(d); toast('치움', () => { Phone.untip('no' + d.k); refresh(); }); },
   mmove: () => moveForm(),
   mgo: () => { const a = chosen(), from = topic, to = form.t; Phone.move(ids(a), to); sel = null; shut(); go(0, refresh); toast(`‘${tp(to).n}’${toward(tp(to).n)} 옮김`, () => { Phone.move(ids(a), from); go(0, refresh); }); },
@@ -831,7 +831,7 @@ const DO = {
     shut(); Phone.backup(a, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`);
   },
   restore: () => { shut(); Phone.restorePick(); },
-  dorestore: () => { const w = $('#r1').value; if (w) Phone.restore(w); },
+  dorestore: () => { const w = $('#r1').value; if (w) Phone.restore(w); else wrong('#r1', '비밀번호를 적어 주세요'); },
 };
 
 document.addEventListener('click', e => {
@@ -940,7 +940,7 @@ const App = {
     if (what === 'goto' && topics.some(t => t.id === data)) { if (form) return; Scene.open() || go(0, () => { topic = data; cur = sel = null; draw(); }); }
     if (what === 'edited') { Scene.close(); drawn = ''; go(0, refresh); toast('저장됨'); }
     if (what === 'restore') restoreForm();
-    if (what === 'restoreBad') restoreForm(data);
+    if (what === 'restoreBad') { restoreForm(); wrong('#r1', data); }
     if (what === 'restored') { shut(); refresh(); toast(data ? `${data}개 가져옴` : '모두 이미 있어요'); }
   },
 };

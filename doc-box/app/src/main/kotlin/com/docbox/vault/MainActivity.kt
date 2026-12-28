@@ -507,7 +507,7 @@ class MainActivity : Activity() {
             val docs = live(s)
             val uris = ArrayList(docs.map(HandoutProvider::file))
             if (uris.isEmpty()) return@opened
-            runOnUiThread { runCatching { startActivity(shareSheet(docs, uris)) }.onFailure { tell("say", "보내지 못했어요") } }
+            runOnUiThread { runCatching { startActivity(shareSheet(docs, uris)) }.onFailure { tell("say", "공유하지 못했어요") } }
         }
 
         internal fun shareSheet(docs: List<Doc>, uris: ArrayList<Uri>): Intent {

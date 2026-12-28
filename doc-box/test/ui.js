@@ -286,6 +286,17 @@ const is = (what, got, want) => {
   await come(p, 2, { 0: { id: 'z1' }, 1: { id: 'z2' } }); await p.fill('.out input >> nth=1', '직접 쓴 이름'); await p.click('.link'); is('a written name is kept when bound', await p.inputValue('#fn'), '직접 쓴 이름');
   is('particles follow the word', await p.evaluate(() => ['여행', '신분증', '회사', '서울', 'A'].map(toward)), ['으로', '으로', '로', '로', '로']); await p.evaluate(() => { App.back(); App.back(); S.docs = S.docs.filter(d => !/^z/.test(d.id)); refresh(); }); await home(p);
 
+  // Corners that were found are used, also without the round button
+  await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=turn]'); await p.waitForTimeout(120); await p.click('[data-t=flat]'); await p.waitForTimeout(60); await calls(p); await p.click('[data-a=esave]'); await p.waitForTimeout(80);
+  is('laid flat when saved', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[0].s.map(x => x[0]), ['turn', 'flat']); await p.evaluate(() => { if (Scene.open()) Scene.close(); }); await home(p);
+
+  // What was read and taken out is not offered again
+  await p.evaluate(() => { const d = S.docs.find(x => x.id === 'a'); S.m0 = d.m; S.x0 = d.x; d.m = []; d.x = '주민등록증\n홍길동\n900101-1234568\n2020.05.06.\n서울특별시 종로구청장'; refresh(); });
+  const offered = () => p.evaluate(() => Read.offer(get('a')).map(x => x[0])); is('there is something to offer', (await offered()).length > 0, true);
+  await p.evaluate(() => Values.open(get('a'))); while (await p.locator('#rows .vr').count()) await p.click('[data-a=vdel] >> nth=0');
+  is('taking all of it out can be saved', await p.isDisabled('[data-a=vsave]'), false); await p.click('[data-a=vsave]'); is('and it stays out', await offered(), []);
+  await p.evaluate(() => { const d = S.docs.find(x => x.id === 'a'); d.m = S.m0; d.x = S.x0; refresh(); }); await home(p);
+
   // Black bars are taken back one at a time, and thrown away only after a second thought
   await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=hide]');
   for (const y of [.2, .4, .6]) { const b = await p.locator('#stage .wrap').boundingBox(); await p.mouse.move(b.x + b.width * .2, b.y + b.height * y); await p.mouse.down(); await p.mouse.move(b.x + b.width * .7, b.y + b.height * (y + .06), { steps: 3 }); await p.mouse.up(); }
