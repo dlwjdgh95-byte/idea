@@ -49,6 +49,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .film img{position:absolute;box-shadow:0 1px 4px #0003}
 .film::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--c) 34%,transparent);border-left:7px solid var(--c);border-bottom:3px solid var(--c);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 70%,transparent);border-radius:inherit}
 .film i{position:absolute;right:-17px;top:38%;width:34px;height:34px;border-radius:50%;background:var(--bg);z-index:2;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 70%,transparent)}
+.film.none b{background:var(--soft);color:var(--ink)}
 .film b{position:absolute;left:14px;bottom:10px;max-width:calc(100% - 28px);z-index:3;background:#fff;color:#15171a;font-weight:700;padding:3px 10px;border-radius:3px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .holder .n{display:block;color:var(--sub);font-size:14px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .film.none{border:1.5px dashed color-mix(in srgb,var(--c) 80%,transparent);background:none}
@@ -161,7 +162,7 @@ label{display:block;font-weight:500;margin:14px 0 6px}
 #sheet .shots:not([data-x]) .carried{z-index:8}
 .out{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:8px}
 .out .t{position:relative;display:grid;place-items:center;height:48px}.out .t img{max-width:44px;max-height:48px;border-radius:3px}.out .t b{left:auto;right:-6px;min-width:20px;height:20px;line-height:20px;padding:0 5px}
-.top{min-height:48px;width:6.4em;text-align:left;flex:none;padding:0 12px;border-radius:4px 10px 10px 4px;border-left:6px solid var(--c);background:color-mix(in srgb,var(--c) 22%,var(--bg));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top{min-height:48px;width:6.4em;text-align:left;flex:none;padding:0 12px;border-radius:4px 10px 10px 4px;border-left:6px solid var(--c);background:color-mix(in srgb,var(--c) 22%,var(--bg));display:flex;align-items:center;gap:4px}.top span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top svg{width:16px;height:16px;flex:none;margin-right:-6px}
 .sq{width:20px;height:20px;border-radius:3px 6px 6px 3px;background:var(--c);flex:none}
 .chips .plus{--c:var(--line);display:grid;place-items:center;border:1.5px dashed var(--sub);background:none;color:var(--sub);border-radius:10px;min-width:48px}
 .from{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
@@ -227,11 +228,13 @@ label{display:block;font-weight:500;margin:14px 0 6px}
 .look .empty{margin:auto}
 #vals{flex:0 1 auto;max-height:56%;overflow:auto;padding:10px 12px 16px;border-top:1px solid var(--line)}
 #vals .s{color:var(--sub);font-size:14px;margin:8px 0}
-.vr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;animation:in .2s}
-.vr input{min-width:0;flex:1 1 6.6em;height:max(48px,2.2em);border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
+#rows{container-type:inline-size}
+.vr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) 44px;gap:6px;align-items:center;margin-bottom:6px;animation:in .2s}
+.vr input{min-width:0;width:100%;height:max(48px,2.2em);border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
 .vr .k{border-color:transparent;background:var(--soft);font-size:15px}
 .vr .v{font-weight:600}
 .vr .ib{width:44px;color:var(--sub)}
+@container (max-width:calc(17em + 56px)){.vr{grid-template-columns:minmax(0,1fr) 44px}.vr .k{grid-column:1/-1}}
 
 #stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;background:light-dark(#e6e8ea,#0e0f11);overflow:hidden;touch-action:none}
 #stage .wrap{position:relative}
@@ -319,6 +322,11 @@ label{display:block;font-weight:500;margin:14px 0 6px}
  .vr input{height:44px}
  .tools button{padding:4px 0}.tools span{font-size:14px}#opts{padding-top:4px;min-height:48px}
  #lock .stack{display:none}
+ /* The three buttons go up into the bar: under the picture they would be out of sight. */
+ .pane.one,#right{position:relative}
+ .pane.one .bar h2,#right .bar h2{padding-right:140px}
+ .pane.one .do,#right .do{position:absolute;top:2px;right:52px;display:flex;gap:2px;margin:0}
+ .do button{width:44px;min-height:40px;border-radius:10px}.do span{display:none}
 }
 @media(min-width:760px) and (max-height:480px){#right{display:flex}#left.one{padding-inline:24px}.viewing #vals{max-height:calc(100% - 50px)}.viewing .look{height:calc(100% - 50px)}}
 @media(prefers-reduced-motion:reduce){
@@ -326,12 +334,12 @@ label{display:block;font-weight:500;margin:14px 0 6px}
  #busy span{animation-duration:4s!important}
 }
 
-#q::-webkit-search-cancel-button{-webkit-appearance:none;width:22px;height:22px;background:var(--sub);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E")}
+#q::-webkit-search-cancel-button{-webkit-appearance:none;opacity:1;pointer-events:auto;width:22px;height:22px;background:var(--sub);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E")}
 .row.now{background:var(--soft);border-radius:12px}
 .vals>.vh>.ib{margin-right:-12px}
 #menu button>span+svg{margin-left:auto}
 .holders{align-items:start}.holder .n{min-height:1.5em}
 #toast.up{bottom:auto;top:66px}
-.vr .v{flex:3 1 11em}
 .found h3 em{font-style:normal;font-weight:400;font-size:14px;color:var(--sub);margin-left:10px}
 @media(max-height:480px){#toast{bottom:62px}#toast.up{top:48px}}
+@media(min-width:760px){#toast:not(.up){left:25%;max-width:calc(50% - 32px)}}

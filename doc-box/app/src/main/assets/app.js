@@ -48,6 +48,10 @@ const P = {
   warn: '<path d="M12 4l9 16H3zM12 10v4M12 17h.01"/>',
   empty: '<path d="M4 8h16v12H4zM4 8l2-4h12l2 4M9 12h6"/>',
   tune: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.800"/><circle cx="8" cy="17" r="2.800"/>',
+  apart: '<path d="M11 16.500l-1.200 1.200A4 4 0 0 1 4.100 12l2-2M13 7.500l1.200-1.200A4 4 0 0 1 19.900 12l-2 2M4.500 4.500l2.500 2.500M17 17l2.500 2.500"/>',
+  out: '<path d="M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9"/>',
+  auto: '<path d="M10 4l1.800 5.200L17 11l-5.200 1.800L10 18l-1.800-5.200L3 11l5.200-1.800zM18 15l.8 2.200L21 18l-2.200.8L18 21l-.8-2.200L15 18l2.200-.8z"/>',
+  down: '<path d="M7 10l5 5 5-5"/>',
   bind: '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/>',
   finger: '<path d="M6 17c1-2 1-3.500 1-5a5 5 0 0 1 10 0c0 3-.3 5-1 7M12 11.500c0 4-.5 6.500-2 9M4 13c0-6 3.500-9 8-9s8 3 8 8"/>',
 };
@@ -180,7 +184,7 @@ const detail = d => `<div class="bar">${wide() ? '' : `<button class="ib" data-a
   <button class="big z" data-a="${d.pages ? 'full' : ''}" data-id="${d.id}" style="--c:${tp(d.t).c}" aria-label="${d.pages ? '크게 보기' : '미리 볼 수 없는 파일'}">${img(d, d.pages ? `data-hi="/p/${d.id}/${d.k}/0"` : '')}${d.pages > 1 ? `<span class="count">${d.pages}쪽</span>` : ''}</button>
   ${acts(d, 'do', true)}
   ${vals(d)}
-  ${d.pages ? '' : `<button class="src" data-a="openwith" data-id="${d.id}">${ic('file')}<span>다른 앱으로 열기</span></button>`}
+  ${d.pages ? '' : `<button class="src" data-a="openwith" data-id="${d.id}">${ic('out')}<span>다른 앱으로 열기</span></button>`}
   ${tiles(d)}
   <p class="meta">${esc(tp(d.t).n)}<i></i>${esc(d.f.toUpperCase())}<i></i>${size(d.size)}${d.o ? '<i></i>편집됨' : ''}</p>`;
 
@@ -302,9 +306,8 @@ const steps = (what, id) => `<div class="mstep"><span>순서</span>${(what === '
 function docMenu(d, held) {
   const id = `data-id="${d.id}"`, home = !topic && !query;
   const more = (d.pages > 1 ? mi('sheets', 'pages', '쪽 순서', id) : '') + (d.o ? mi('revert', 'again', '원본으로', id) : '')
-    + (d.pages && d.mime.startsWith('image/') ? '' : mi('openwith', 'file', '다른 앱으로 열기', id));
-  if (!held) return (d.pages ? mi('editor', 'tune', '편집', id) : '') + more;
-  return d.m.slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '정보')}<small>${esc(v)}</small></span></button>`).join('')
+    + (d.pages && d.mime.startsWith('image/') ? '' : mi('openwith', 'out', '다른 앱으로 열기', id));
+  return (held ? d.m : []).slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '정보')}<small>${esc(v)}</small></span></button>`).join('')
     + mi('values', 'pen', d.m.length ? '정보 고치기' : '정보 적기', id)
     + (d.pages ? mi('editor', 'tune', '편집', id) : '')
     + (d.x ? mi('words', 'text', '글자', id) : '')
@@ -397,7 +400,8 @@ function sheet(html, f) {
 }
 function shut() {
   if (!form) return;
-  if (under) { const u = under; under = null; form = u; return u.again(); }
+  hideToast();
+  if (under) { const u = under; under = u.up; form = u; return u.again(); }
   form = null;
   $('#veil').hidden = true;
   $('#sheet').innerHTML = '';
@@ -417,7 +421,7 @@ function dismiss() {
 }
 
 /** Opens a sheet above the one that is being filled in, which comes back afterwards. */
-const over = open => { if (form?.again) under = form; open(); };
+const over = open => { if (form?.again) { form.up = under; under = form; } open(); };
 
 const item = (a, i, t, s = '') => `<button class="src" data-a="${a}">${ic(i)}<span>${t}${s ? `<small>${s}</small>` : ''}</span></button>`;
 const chipsIn = (on, all = topics) => all.map(t => `<button style="--c:${t.c}" data-a="ftopic" data-t="${t.id}" ${all === topics ? `data-hold="chip" data-id="${t.id}"` : ''} aria-pressed="${t.id === on}">${esc(t.n)}</button>`).join('') + (all === topics ? `<button class="plus" data-a="newtopic" aria-label="주제 더하기">${ic('plus')}</button>` : '');
@@ -432,16 +436,16 @@ const AWAYS = [[0, '바로'], [60000, '1분'], [300000, '5분']];
 const menuSheet = () => sheet('<h2>설정</h2>'
   + flip('lock', 'finger', '지문 잠금', about.lock)
   + (about.lock ? `<div class="tags sub" role="group" aria-label="다시 잠그기"><span>나간 뒤</span>${AWAYS.map(([m, l]) => `<button class="tag" data-a="away" data-m="${m}" aria-pressed="${about.away === m}">${l}</button>`).join('')}</div>` : '')
-  + flip('tidy', 'flat', '사진 자동 보정', about.tidy)
+  + flip('tidy', 'auto', '사진 자동 보정', about.tidy)
   + flip('noShots', 'noshot', '화면 캡처 막기', about.noShots)
   + item('backup', 'boxout', '백업', backup ? day(backup) : '')
   + item('restore', 'boxin', '백업에서 가져오기')
   + item('bins', 'bin', '휴지통', bin.length ? `${bin.length}개` : '')
-  + `<div class="facts"><span>${ic('lock')}암호화</span><span>${ic('off')}인터넷 안 씀</span><span class="soon">${ic('warn')}앱을 지우면 서류도 지워짐</span></div><p class="ver">${esc(about.version || '')}</p>`);
+  + `<div class="facts"><span>${ic('lock')}암호화</span><span>${ic('off')}인터넷 안 씀</span><span class="soon">${ic('warn')}앱을 지우면 서류도 지워짐</span></div><p class="ver">${esc(about.version || '')}</p>`, { kind: 'menu', again: menuSheet });
 
 const binSheet = () => sheet(`<h2>휴지통</h2>${bin.length ? '' : none('bin', '비어 있음')}`
   + bin.map(d => `<div class="row" style="--c:${tp(d.t).c}"><span class="t">${img(d)}</span><span class="w"><strong>${esc(d.n)}</strong><small>${Math.max(1, 30 - Math.floor((Date.now() - d.binned) / 864e5))}일 뒤 지워짐</small></span><button class="tag" data-a="unbin" data-b="${d.id}">되살리기</button></div>`).join('')
-  + (bin.length ? '<button class="btn w quiet" data-a="purge">비우기</button>' : ''));
+  + (bin.length ? '<button class="btn w quiet" data-a="purge">비우기</button>' : ''), { kind: 'menu', again: binSheet });
 
 const PHOTO = /^(\d{6,}.*|IMG.*|PXL.*|Screenshot.*|image.*|사진|KakaoTalk.*|temp.*|[0-9a-f-]{16,})$/i;
 /** A half-filled sheet that waits below another one, or behind the editor. */
@@ -483,7 +487,7 @@ function showNew(f, moved) {
   const seen = new Set();
   outOf(f).forEach(r => { if (seen.has(r.g)) { f.info[++f.n] = { n: '', t: f.info[r.g].t, own: f.info[r.g].own }; r.ids.forEach(id => { f.of[id] = f.n; }); } seen.add(r.g); });
   const outs = outOf(f), many = o.length > 1, all = o.filter(can).length > 1;
-  $('#how').innerHTML = all ? `<button class="tag" data-a="fbind" data-v="${outs.length === 1 ? 0 : 1}">${ic(outs.length === 1 ? 'file' : 'bind')}${outs.length === 1 ? '모두 따로' : '모두 묶기'}</button>` : '';
+  $('#how').innerHTML = all ? `<button class="tag" data-a="fbind" data-v="${outs.length === 1 ? 0 : 1}">${ic(outs.length === 1 ? 'apart' : 'bind')}${outs.length === 1 ? '모두 따로' : '모두 묶기'}</button>` : '';
   $('#outs').style.minHeight = '';
   const s = $('#sheet .shots');
   s.classList.toggle('lone', !many);
@@ -494,7 +498,7 @@ function showNew(f, moved) {
   }).join('') + `<button class="shot more" data-a="shotmore" aria-label="더 넣기">${ic('plus')}</button>`;
   $('#outs').innerHTML = outs.length === 1
     ? `<label for="fn">이름</label><input id="fn" data-g="${outs[0].g}" maxlength="80" autocomplete="off" value="${esc(f.info[outs[0].g].n)}" placeholder="${esc(plain(outs[0].ids))}">${chips(topicOf(f, outs[0].g))}`
-    : `<label>서류 ${outs.length}개</label>${outs.map(r => { const t = tp(topicOf(f, r.g)); return `<div class="out"><span class="t">${img(raw(r.ids[0]))}${r.ids.length > 1 ? `<b>${r.ids.length}쪽</b>` : ''}</span><input data-g="${r.g}" maxlength="80" autocomplete="off" aria-label="이름" value="${esc(f.info[r.g].n)}" placeholder="${esc(plain(r.ids))}"><button class="top" style="--c:${t.c}" data-a="outtopic" data-g="${r.g}" aria-label="주제 ${esc(t.n)}">${esc(t.n)}</button></div>`; }).join('')}${chips(sameTopic(f), '모두 같은 주제로')}`;
+    : `<label>서류 ${outs.length}개</label>${outs.map(r => { const t = tp(topicOf(f, r.g)); return `<div class="out"><span class="t">${img(raw(r.ids[0]))}${r.ids.length > 1 ? `<b>${r.ids.length}쪽</b>` : ''}</span><input data-g="${r.g}" maxlength="80" autocomplete="off" aria-label="이름" value="${esc(f.info[r.g].n)}" placeholder="${esc(plain(r.ids))}"><button class="top" style="--c:${t.c}" data-a="outtopic" data-g="${r.g}" aria-label="주제 ${esc(t.n)}"><span>${esc(t.n)}</span>${ic('down')}</button></div>`; }).join('')}${chips(sameTopic(f), '모두 같은 주제로')}`;
 }
 const sameTopic = f => { const a = new Set(outOf(f).map(r => topicOf(f, r.g))); return a.size === 1 ? [...a][0] : ''; };
 /** Gives a topic to the document that asked for it, or to all of them. */
@@ -570,7 +574,7 @@ function topicForm(t) {
 
 function topicGone(t) {
   const n = inTopic(t.id).length, rest = topics.filter(x => x.id !== t.id);
-  if (!n) { if (under) { form = under; under = null; } return dropTopic(t); }
+  if (!n) { if (under) { form = under; under = form.up; } return dropTopic(t); }
   sheet(`<h2>‘${esc(t.n)}’ 지우기</h2>${chips('', `서류 ${n}개 옮길 주제`, rest)}<button class="btn w" data-a="topicgo" disabled>옮기고 지우기</button>`, { kind: 'gone', id: t.id });
 }
 function dropTopic(t, to) {
@@ -754,10 +758,10 @@ const DO = {
   },
   del: (b, d) => throwAway([d]),
   edit: (b, d) => editForm(d),
-  add: addSheet, menu: menuSheet, bins: binSheet,
+  add: addSheet, menu: menuSheet, bins: () => over(binSheet),
   addto: b => { topic = b.dataset.t; cur = null; draw(); addSheet(); },
   unbin: b => { Phone.unbin(JSON.stringify([b.dataset.b])); refresh(); binSheet(); toast('되살림'); },
-  purge: () => sheet(`<h2>휴지통 비우기</h2><p class="s">${bin.length}개, 되살릴 수 없어요</p><button class="btn w" data-a="purgego">비우기</button>`),
+  purge: () => over(() => sheet(`<h2>휴지통 비우기</h2><p class="s">${bin.length}개, 되살릴 수 없어요</p><button class="btn w" data-a="purgego">비우기</button>`)),
   purgego: () => { Phone.drop(ids(bin)); refresh(); shut(); toast('비움'); },
   cam: () => fetchMore('camera'), photos: () => fetchMore('photos'), files: () => fetchMore('files'),
   ftopic: b => {
@@ -802,7 +806,7 @@ const DO = {
   bynew: b => arrange(b.dataset.t, (x, y) => y.added - x.added, '최근순'),
   tshare: b => Phone.share(ids(inTopic(b.dataset.t))),
   tsave: b => Phone.download(ids(inTopic(b.dataset.t))),
-  backup: () => docs.length ? backupForm() : (shut(), toast('백업할 서류가 없어요')),
+  backup: () => docs.length ? over(backupForm) : (shut(), toast('백업할 서류가 없어요')),
   dobackup: () => {
     const a = $('#b1').value;
     if (a.length < 8) return wrong('#b1', '8자 이상으로 정해 주세요');
@@ -818,6 +822,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'), was = asked;
   if (e.target.id === 'mveil') return closeMenu();
   if (b && DO[b.dataset.a]) {
+    if (!asked && !$('#toast button')) hideToast(); // the last word was about something else
     if (b.closest('#menu') && b.dataset.a !== 'step') closeMenu(); // several steps in a row
     DO[b.dataset.a](b, b.dataset.id && get(b.dataset.id), e);
     never(was);
@@ -837,6 +842,11 @@ document.addEventListener('keydown', e => {
     const all = [...document.querySelectorAll('.vr input')], n = all[all.indexOf(e.target) + 1];
     return n ? n.focus() : e.target.blur();
   }
+  e.preventDefault(); // else the same key presses the button that gets the focus back
+  // Several names, or a password and once more: on to the next. Files are put in by the button alone.
+  const all = [...document.querySelectorAll('#sheet input')], n = all[all.indexOf(e.target) + 1];
+  if (n) return n.focus();
+  if (form?.kind === 'new') return e.target.blur();
   const b = document.querySelector('#sheet .btn.w');
   if (b && $('#sheet').contains(e.target)) b.click(); else e.target.blur();
 });

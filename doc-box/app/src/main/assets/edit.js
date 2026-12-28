@@ -60,6 +60,7 @@ const Edit = {
   },
   add(step) { Edit.now().s.push(step); Edit.done.push({ page: Edit.page }); Edit.pick(null); Edit.show(); },
   undo() {
+    if (Edit.tool === 'hide' && Edit.box.length) { Edit.box.pop(); Edit.touched = !!Edit.box.length; Edit.draw(); return Edit.tools(); }
     if (Edit.tool && Edit.tool !== 'tint') return Edit.pick(null);
     const u = Edit.done.pop();
     if (!u) return;
@@ -223,7 +224,8 @@ const Edit = {
     Edit.pick(null); Edit.show();
   },
   leave() {
-    if (Edit.tool) return Edit.pick(null);
+    if (Edit.tool === 'hide' && Edit.box.length && !twice(Edit.box, '한 번 더 누르면 버려요')) return;
+    if (Edit.tool && Edit.tool !== 'tint') return Edit.pick(null);
     if (Edit.changed() && !twice(Edit, '한 번 더 누르면 버려요')) return;
     Phone.editStop(); Scene.close();
   },
@@ -261,9 +263,11 @@ function forms(v) {
 }
 /** The day a document runs out, if one of its values says so. */
 function expiry(d) {
-  const m = d.m.find(([k, v]) => /만료|유효|expir/i.test(k) && dateOf(v));
+  // Here two digits can only be a year of this century: 27.1.5, 270105.
+  const day = v => dateOf(v) || dateOf(v.trim().replace(/^(\d\d)(?=\s*[-./년]|\d{4}$)/, '20$1'));
+  const m = d.m.find(([k, v]) => /만료|유효|expir/i.test(k) && day(v));
   if (!m) return null;
-  const [y, mo, da] = dateOf(m[1]), left = Math.ceil((new Date(y, mo - 1, da) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  const [y, mo, da] = day(m[1]), left = Math.ceil((new Date(y, mo - 1, da) - new Date().setHours(0, 0, 0, 0)) / 864e5);
   return { text: left < 0 ? '만료됨' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')} 만료`, soon: left <= 183 };
 }
 
@@ -283,7 +287,7 @@ const Values = {
   row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
     r.className = `vr ${read}`;
-    r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="정보 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="이 칸 지우기">${ic('bin')}</button>`;
+    r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="정보 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="빼기">${ic('x')}</button>`;
     r.querySelectorAll('input').forEach(i => { i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('autocorrect', 'off'); });
     const [a, b] = r.querySelectorAll('input');
     a.value = k; b.value = v;
@@ -297,7 +301,10 @@ const Values = {
     $('#pre').innerHTML = PRESETS.filter(p => !used.includes(p)).map(p => `<button class="tag" data-a="vadd" data-k="${p}">${p}</button>`).join('') + '<button class="tag" data-a="vadd" data-k="">직접 쓰기</button>';
   },
   read: () => [...document.querySelectorAll('#rows .vr')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([, v]) => v),
-  write() { const d = Values.d; Phone.edit(d.id, d.n, d.t, JSON.stringify(Values.read())); },
+  write() {
+    const d = get(Values.d.id) || Values.d; // a name may have been read in the meantime
+    Phone.edit(d.id, d.n, d.t, JSON.stringify(Values.read()));
+  },
   save() { Values.write(); Scene.close(); refresh(); toast('저장됨'); },
   leave() {
     if (JSON.stringify(Values.read()) !== Values.was && !twice(Values, '한 번 더 누르면 버려요')) return;

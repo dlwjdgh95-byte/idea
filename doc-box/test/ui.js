@@ -207,7 +207,8 @@ const is = (what, got, want) => {
   await shot(p, 'new'); await fits(p, 'new'); await calls(p);
   await p.fill('#fn', '증명사진'); await p.click('[data-a=neweditor]'); await p.waitForTimeout(150); await p.click('[data-t=turn]'); await p.waitForTimeout(150); await p.click('[data-a=esave]'); await p.waitForTimeout(80);
   is('a photo just taken can be turned before it goes in', [(await calls(p))[0][0], await p.inputValue('#fn')], ['editSave', '증명사진']);
-  await p.press('#fn', 'Enter'); await p.waitForTimeout(80);
+  await p.press('#fn', 'Enter'); await p.waitForTimeout(80); is('Enter in a name does not put it in yet', (await calls(p)).length, 0);
+  await p.click('#sheet .btn.w'); await p.waitForTimeout(80);
   is('put in', await calls(p), [['put', '[{"ids":["x1"],"n":"증명사진","t":"t0"}]']]);
   is('and it opens', await p.textContent('#left h2'), '증명사진');
   await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '쓰던 이름'); await come(p, 2, { 0: { id: 'x2', k: 'y2' }, 1: { id: 'x3', k: 'y3' } });
@@ -280,6 +281,17 @@ const is = (what, got, want) => {
   { const [x, y] = await mid(p, '.dot[data-g="0"]'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 20, y + 20, { steps: 3 }); await p.mouse.up(); }
   await p.click('[data-a=eapply]'); await p.waitForTimeout(120); is('moved, and still one step', await p.evaluate(() => [Edit.now().s.length, Edit.now().s[0][1] > .1]), [1, true]);
   await p.click('[data-a=eundo]'); await p.waitForTimeout(100); is('undo puts them back', await p.evaluate(() => Edit.now().s[0][1]), .1); await p.evaluate(() => Scene.close());
+
+  // Black bars are taken back one at a time, and thrown away only after a second thought
+  await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=hide]');
+  for (const y of [.2, .4, .6]) { const b = await p.locator('#stage .wrap').boundingBox(); await p.mouse.move(b.x + b.width * .2, b.y + b.height * y); await p.mouse.down(); await p.mouse.move(b.x + b.width * .7, b.y + b.height * (y + .06), { steps: 3 }); await p.mouse.up(); }
+  await p.click('[data-a=eundo]'); is('undo takes the last bar only', await p.evaluate(() => Edit.box.length), 2);
+  await p.click('[data-a=eclose]'); is('bars are not lost at one touch', await p.evaluate(() => Edit.box?.length), 2); await p.click('[data-a=eclose]'); is('but at a second', await p.evaluate(() => Edit.tool), null); await p.evaluate(() => Scene.close()); await home(p);
+
+  // Enter saves once, and the sheet stays closed
+  await p.click('.pic[data-id=a]'); await p.click('.tiles [data-a=edit]'); await p.press('#sheet input', 'Enter'); await p.waitForTimeout(80); is('Enter does not open the sheet again', await p.isHidden('#sheet h2'), true);
+  is('the menu holds everything one can do', await p.evaluate(() => ['edit', 'pin', 'del', 'editor'].every(a => docMenu(get('a')).includes(`data-a="${a}"`))), true);
+  is('two digits are enough for a year', await p.evaluate(() => ['27.1.5', '270105', '2027-01-05'].map(v => expiry({ m: [['만료일', v]] })?.text).every((x, i, a) => x && x === a[0])), true); await home(p);
   };
   const rest = async () => {
   let p = await open(416, 940);
