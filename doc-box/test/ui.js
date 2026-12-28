@@ -53,10 +53,10 @@ const is = (what, got, want) => {
   await p.click('.q >> nth=1 >> [data-a=share]'); await p.click('.q >> nth=1 >> [data-a=save]');
   is('share and download', await calls(p), [['share', '["b"]'], ['download', '["b"]']]);
 
-  is('the first document lies in front', await p.evaluate(() => [...document.querySelectorAll('.holder[data-id=t1] img')].at(-1).style.left === SPOTS[0][0] + '%'), true);
+  is('the first document lies in front', await p.evaluate(() => [...document.querySelectorAll('.holder[data-id=t1] img')].at(-1).style.left === '50%'), true);
 
   // Holding and carrying
-  await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await shot(p, 'topic-menu'); await fits(p, 'topic menu');
+  await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await shot(p, 'topic-menu'); is('topics are put in order by carrying them, not in a menu', await p.locator('#menu .mstep').count(), 0); await fits(p, 'topic menu');
   is('holding a topic opens its menu, and letting go keeps it', [await p.isVisible('#menu'), await p.isVisible('[data-a=home]')], [true, false]);
   await p.click('#mveil', { position: { x: 5, y: 5 } }); is('a tap outside closes it', await p.isHidden('#menu'), true);
   await calls(p);
@@ -72,8 +72,7 @@ const is = (what, got, want) => {
   is('pinned ones can change places', [(await calls(p))[0], await p.locator('.q .nm').allTextContents()], [['orderPins', '["b","a"]'], ['여권 사본', '여권 사진']]);
   await hold(p, '.q[data-id=b]'); await touch(p, 'touchEnd'); await shot(p, 'doc-menu'); await fits(p, 'document menu');
   await p.click('#menu .mv >> nth=0'); is('the menu copies a value', (await calls(p)).at(-1), ['copyText', 'M00000000']);
-  await hold(p, '.holder[data-id=t2]'); await touch(p, 'touchEnd'); await p.click('#menu [data-w=first]');
-  is('the menu moves without carrying', (await order())[0], '자격증'); await back(p);
+  await carry(p, '.holder[data-id=t2]', '.holder[data-id=t1]'); is('and to the front', (await order())[0], '자격증');
   { // the other hand touches while a card is carried
     const was = await order(), [x, y] = await hold(p, '.holder[data-id=t0]'), [X, Y] = await mid(p, `.holder[data-id=${was[0] === '자격증' ? 't2' : 't0'}]`);
     await touch(p, 'touchMove', [x, y - 20]); await touch(p, 'touchStart', [x, y - 20], [390, 300]); await touch(p, 'touchMove', [X, Y], [390, 310]); await p.waitForTimeout(80);
@@ -90,8 +89,7 @@ const is = (what, got, want) => {
     await hold(p, '.holder[data-id=t1]'); await p.evaluate(() => refresh()); await touch(p, 'touchEnd'); await p.evaluate(() => closeMenu());
     await hold(p, '.holder[data-id=t1]'); is('a screen drawn anew under a finger does not eat the next hold', await p.isVisible('#menu'), true); await touch(p, 'touchEnd'); await p.evaluate(() => closeMenu());
   }
-  await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await p.click('#menu [data-w=down]'); await p.click('#menu [data-w=down]');
-  is('several steps from one menu', [(await order()).indexOf('신분증') > 1, await p.isVisible('#menu')], [true, true]); await back(p);
+  await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await back(p);
   is('focus goes back to where the menu came from', await p.evaluate(() => [document.activeElement.dataset.t, document.querySelector('#app').inert]), ['t1', false]);
   { // a plain scroll neither holds nor carries
     const [x, y] = await mid(p, '.holder[data-id=t0]');
@@ -135,7 +133,8 @@ const is = (what, got, want) => {
   is('back closes full, document, topic, then leaves', [await back(p), await back(p), await back(p), await back(p)], [true, true, true, false]);
 
   // Values
-  await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=f] strong'); await p.click('.ask');
+  await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=f] strong'); is('one button changes it, left of the others, with or without values', [await p.locator('.do button').allTextContents(), await p.locator('#left [data-a=edit]:not(.name)').count(), await p.locator('.vals button').count()], [['편집', '공유', '복사', '다운로드'], 1, 0]);
+  await p.click('.do [data-a=edit]');
   await p.click('[data-k=면허번호]'); await p.keyboard.type('11-00-000000-00'); await p.click('[data-k=만료일]'); await p.keyboard.type('2027.1.5');
   await shot(p, 'values'); await fits(p, 'values');
   await p.setViewportSize({ width: 404, height: 297 }); await p.waitForTimeout(80); await shot(p, 'values-split');
@@ -344,7 +343,7 @@ const is = (what, got, want) => {
   const all = await offered(), stored = () => p.evaluate(() => get('a').m.map(x => x[0]));
   await p.evaluate(() => Desk.open(get('a'))); await p.fill('#dn', '새 이름'); await p.click('[data-a=dsave]'); is('a new name alone confirms no number', [await stored(), await offered()], [[], all]);
   await p.evaluate(() => Desk.open(get('a'))); await p.fill('#rows .v >> nth=0', '900101-1234567'); await p.click('[data-a=editor]'); await p.waitForFunction(() => Edit.w); await p.click('[data-a=eclose]'); await p.click('[data-a=dsave]'); is('what was put right is kept, the rest is still asked', [await stored(), await offered()], [all.slice(0, 1), all.slice(1)]);
-  await p.evaluate(() => Desk.open(get('a'), 'rows')); is('who comes to check them saves them all', await p.isVisible('[data-a=dsave]:not(.quiet)'), true); await p.click('[data-a=dsave]'); is('at one touch', [(await stored()).sort(), await offered()], [[...all].sort(), []]);
+  await p.evaluate(() => { cur = 'a'; refresh(); }); await p.click('[data-a=fyes]'); is('and kept at one touch', [(await stored()).sort(), await offered()], [[...all].sort(), []]);
   await p.evaluate(() => { get('a').m = []; S.docs.find(x => x.id === 'a').m = []; refresh(); });
   await p.evaluate(() => Desk.open(get('a'))); while (await p.locator('#rows .vr').count()) await p.click('[data-a=vdel] >> nth=0');
   await p.click('[data-a=dsave]'); is('and it stays out', await offered(), []);

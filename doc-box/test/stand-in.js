@@ -7,7 +7,7 @@ const assets = path.join(__dirname, '../app/src/main/assets');
 
 // Runs inside the page: the same methods as MainActivity.Bridge, over a list in memory.
 function phone(start) {
-  const s = window.S = { locked: false, topics: start.topics, docs: start.docs, taken: [], bin: [], backup: 0, tips: [], restoring: false, lock: false, away: 60000, noShots: false, secure: true, tidy: true, rough: [], want: '', version: '1.3', ...start.more };
+  const s = window.S = { locked: false, topics: start.topics, docs: start.docs, taken: [], bin: [], backup: 0, tips: [], restoring: false, lock: false, away: 60000, secure: true, tidy: true, rough: [], want: '', version: '1.4', ...start.more };
   window.calls = [];
   const log = (n, r) => (...a) => { calls.push([n, ...a]); return r && r(...a); };
   const all = () => [...s.docs, ...s.taken, ...s.bin], d = id => all().find(x => x.id === id), J = JSON.parse;

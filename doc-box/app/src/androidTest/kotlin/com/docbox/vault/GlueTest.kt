@@ -165,14 +165,16 @@ class GlueTest {
         assertArrayEquals(jpg, v.bytes(d.id))
     }
 
-    @Test fun picturesOfTheScreenAreStoppedOnlyWhenAsked() {
+    /** Up to 1.3 there was a switch for it. Whoever left it on is not to be stopped either. */
+    @Test fun picturesOfTheScreenAreNeverStopped() {
         fun stopped(): Boolean { var f = 0; ui.runOnMainSync { f = a.window.attributes.flags }; return f and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 }
         try {
-            for (on in listOf(true, false, true, false)) {
-                bridge.set("noShots", "$on"); ui.waitForIdleSync()
-                assertEquals(on, stopped())
+            Session.settings(c).edit().putBoolean("noShots", true).commit()
+            for (on in listOf(true, false)) {
+                bridge.set("lock", "$on"); ui.waitForIdleSync()
+                assertEquals(false, stopped())
             }
-        } finally { Session.settings(c).edit().remove("noShots").commit(); Session.load(c) }
+        } finally { Session.settings(c).edit().remove("noShots").remove("lock").commit(); Session.load(c) }
     }
 
     @Test fun anEditedPdfIsAPdfAgain() {

@@ -27,7 +27,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -155,11 +154,11 @@ class MainActivity : Activity() {
         Session.leave(if (picking) Session.AWAY_PICKING else Session.away)
     }
 
+    private var unseen = false
     private fun applySettings() {
         Session.load(this)
-        if (Session.noShots) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        // The picture in the list of recent apps gives away what a lock hides.
-        setRecentsScreenshotEnabled(!Session.noShots && !Session.locks)
+        // Pictures of the screen are never stopped. Only a lock keeps the app's own picture out of the list of recent apps.
+        if (Session.locks != unseen) { unseen = Session.locks; setRecentsScreenshotEnabled(!unseen) }
     }
 
     override fun onDestroy() {
@@ -396,7 +395,7 @@ class MainActivity : Activity() {
                 .put("backup", v.backedUp)
                 .put("tips", JSONArray(tips.all.keys.toList()))
                 .put("restoring", restoreFrom != null)
-                .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks).put("tidy", Session.tidy)
+                .put("away", Session.away).put("lock", Session.locks).put("tidy", Session.tidy)
                 .put("secure", Session.secure(this@MainActivity))
                 .put("at", at).put("want", want).put("draft", v.draft).put("rough", JSONArray(rough.toList()))
                 .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
@@ -420,7 +419,7 @@ class MainActivity : Activity() {
             Session.settings(this@MainActivity).edit().apply {
                 when (name) {
                     "away" -> putLong(name, value.toLong().coerceIn(0, 600_000))
-                    "lock", "noShots", "tidy" -> putBoolean(name, value == "true")
+                    "lock", "tidy" -> putBoolean(name, value == "true")
                 }
             }.apply()
             Session.unlock() // whoever turns the lock on is already inside

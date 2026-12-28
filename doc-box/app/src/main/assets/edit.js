@@ -280,8 +280,8 @@ const Desk = {
   d: null,
   /** The document to come back to from the picture editor. */
   home: '',
-  open(d, at, draft, page = 0) {
-    Desk.d = d; Desk.sure = at === 'rows' || !!draft?.sure; Desk.home = ''; Desk.draft = null; Desk.away = false; Desk.unstash();
+  open(d, draft, page = 0) {
+    Desk.d = d; Desk.home = ''; Desk.draft = null; Desk.away = false; Desk.unstash();
     const kit = (a, i, l) => `<button data-a="${a}" data-id="${d.id}">${ic(i)}<span>${l}</span></button>`;
     scene(`<div class="ebar"><button class="ib" data-a="dclose" aria-label="닫기">${ic('x')}</button><h2>편집</h2><button class="btn" data-a="dsave">저장</button></div>
       <div class="look">${d.pages ? pagesOf(d) : `<div class="only">${img(d)}</div>`}</div>
@@ -300,19 +300,17 @@ const Desk = {
     Desk.presets(); Desk.mark();
     Desk.watch.disconnect(); Desk.watch.observe($('#vals'));
     if (page) $('#scene .pages').scrollLeft = page * $('#scene .pages').clientWidth;
-    if (at === 'rows') $('#vals').scrollTop = $('#vals .vh').offsetTop - $('#vals').offsetTop;
   },
   /** A keyboard takes half of the room: the field one writes in stays in sight. */
   watch: new ResizeObserver(() => { const a = document.activeElement; if (a.closest('#vals')) a.scrollIntoView({ block: 'nearest' }); }),
   /** Comes back after the picture was edited. */
-  again() { const d = Desk.home && get(Desk.home); Desk.home = ''; if (d) Desk.open(d, '', Desk.draft); },
+  again() { const d = Desk.home && get(Desk.home); Desk.home = ''; if (d) Desk.open(d, Desk.draft); },
   /** Only the save button writes a document down. Until then, what was written waits here while another screen is open. */
   draft: null,
   hold() {
     const now = Desk.now(), was = JSON.parse(Desk.was), draft = {};
     ['n', 't', 'm'].forEach((k, i) => { if (JSON.stringify(now[i]) !== JSON.stringify(was[i])) draft[k] = now[i]; });
     if (draft.m) draft.m = Desk.rows();
-    draft.sure = Desk.sure;
     Desk.draft = draft;
     Desk.stash();
   },
@@ -357,10 +355,9 @@ const Desk = {
   /** [label, value, 'yes' or 'ask' while it is only what the phone has read]. */
   rows: () => [...document.querySelectorAll('#rows .vr')].map(r => [...[...r.querySelectorAll('input')].map(i => i.value.trim()), r.classList[1] || '']).filter(([, v]) => v),
   read: () => Desk.rows().map(([k, v]) => [k, v]),
-  /** What the phone has read counts once the person came to look at it, took one out, or wrote in it. Saving a new name alone does not confirm a number. */
-  sure: false,
+  /** What the phone has read counts once the person wrote in it or took one out. Saving a new name alone does not confirm a number. */
   gone: () => { const k = Desk.read().map(x => x[0]); return Desk.offered.some(o => !k.includes(o)); },
-  kept: () => { const all = Desk.sure || Desk.gone(); return Desk.rows().filter(([, , read]) => all || !read).map(([k, v]) => [k, v]); },
+  kept: () => { const all = Desk.gone(); return Desk.rows().filter(([, , read]) => all || !read).map(([k, v]) => [k, v]); },
   now: () => [$('#dn').value.trim(), $('#vals .chips [aria-pressed=true]')?.dataset.t || Desk.d.t, Desk.read()],
   sum: () => JSON.stringify(Desk.now()),
   changed: () => Desk.sum() !== Desk.was,

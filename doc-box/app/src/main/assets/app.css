@@ -23,7 +23,6 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .bar [data-a=menu] svg{width:28px;height:28px;stroke-width:2.400}
 .name{display:flex;align-items:center;gap:8px;max-width:100%;min-height:48px;padding:0 8px;margin-left:-8px;border-radius:12px;font-weight:700;letter-spacing:inherit;line-height:1.2}
 .name span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.name svg{width:20px;height:20px;color:var(--sub)}
 .name:active{background:var(--soft)}
 .bar>.ib:first-child{margin-left:-12px}.bar>.ib:last-child{margin-right:-12px}
 .ib{width:48px;height:48px;display:grid;place-items:center;border-radius:50%;flex:none;transition:background .15s,transform .15s var(--go)}
@@ -89,7 +88,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .big.in{background:var(--soft)}
 .z{overflow:hidden}
 .count{position:absolute;right:10px;bottom:10px;background:#000a;color:#fff;font-size:14px;padding:2px 10px;border-radius:12px;pointer-events:none}
-.do{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 22px}
+.do{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 22px}
 .do button{display:grid;justify-items:center;align-content:center;gap:4px;min-height:68px;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:500;transition:transform .15s var(--go)}
 .do button:active{transform:scale(.97)}
 .vh{display:flex;align-items:center;min-height:44px;margin-bottom:4px}
@@ -110,8 +109,6 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .val small{display:block;color:var(--sub);font-size:14px;line-height:1.3}
 .val b{font-size:18px;font-weight:600;letter-spacing:.01em;line-height:1.35}
 .val .tag{margin-bottom:6px;font-size:15px}
-button.ask{display:flex;gap:14px;align-items:center;width:100%;padding:14px 16px;border-radius:14px;background:var(--soft)}
-button.ask b,button.ask small{display:block}button.ask small{color:var(--sub);font-size:14px}
 #menu .on svg{fill:currentColor}
 .meta{color:var(--sub);font-size:14px}.src+.meta{margin-top:18px}
 
@@ -194,8 +191,7 @@ label{display:block;font-weight:700;margin:14px 0 6px}
 .found .vh{gap:10px}.found .vh .ib{margin-right:-12px}
 .fv{width:100%;display:flex;align-items:center;gap:12px;padding:7px 0;border-top:1px solid var(--line)}.fv span{flex:1}.fv small{display:block;color:var(--sub);font-size:14px;line-height:1.3}.fv b{font-size:17px;font-weight:600}
 .fv em{font-style:normal;font-size:14px;color:var(--sub);flex:none}.fv i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:15px;background:var(--line);color:var(--sub);flex:none}.fv .yes{background:light-dark(#0f7a4b,#3fae7c);color:#fff}.fv .yes svg{width:16px;height:16px;stroke-width:3}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.two .btn{display:flex;justify-content:center;align-items:center;gap:8px;padding:0 8px}.two .quiet{background:var(--bg)}
-button.ask b{flex:1}.reading{display:flex!important;align-items:center;gap:6px}.reading svg{width:16px;height:16px}
+.reading{display:flex;align-items:center;gap:6px;color:var(--sub);font-size:14px}.reading svg{width:16px;height:16px}
 .near{display:flex;align-items:center;gap:6px}.near svg{width:16px;height:16px}.near span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}mark{background:#f2c23088;color:inherit;border-radius:3px}
 .none{display:grid;justify-items:center;gap:10px;padding:56px 0;color:var(--sub)}.none svg{width:40px;height:40px;stroke-width:1.4}.look .none{margin:auto}.film.none{display:block;padding:0}.more .film.none{display:grid;place-items:start;padding:14px}.film.none>span{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;text-align:left}.film.none svg{width:26px;height:26px}
 .ways{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:22px}.ways button{display:grid;justify-items:center;gap:8px;padding:20px 8px;border-radius:16px;background:var(--soft);font-weight:500;text-align:center}.ways svg{width:28px;height:28px}

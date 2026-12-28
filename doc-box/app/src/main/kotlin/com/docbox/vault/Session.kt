@@ -23,8 +23,6 @@ object Session {
     @Volatile private var until = 0L
     @Volatile var locks = false
         private set
-    @Volatile var noShots = false
-        private set
     /** New photos of paper are laid flat and made white by themselves. */
     @Volatile var tidy = true
         private set
@@ -34,7 +32,6 @@ object Session {
     /** Called when the process starts, whether the app or only its part in the file picker was opened. */
     fun load(c: Context) = settings(c).run {
         locks = getBoolean("lock", false)
-        noShots = getBoolean("noShots", false)
         tidy = getBoolean("tidy", true)
         away = getLong("away", 60_000L)
     }

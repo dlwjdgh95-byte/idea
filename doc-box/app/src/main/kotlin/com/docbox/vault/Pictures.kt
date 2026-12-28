@@ -94,9 +94,10 @@ object Pictures {
         val how = LoadParams.Builder().setPassword(word).build()
         val out = Os.memfd_create("open", 0)
         try {
-            // Both close what they are given.
-            val (from, to) = memory(pdf) to ParcelFileDescriptor.dup(out)
-            if (new) PdfRenderer(from, how).use { it.write(to, true) } else PdfRendererPreV(from, how).use { it.write(to, true) }
+            // They close what they are given, but not when the password is wrong. Closing twice does no harm.
+            memory(pdf).use { from -> ParcelFileDescriptor.dup(out).use { to ->
+                if (new) PdfRenderer(from, how).use { it.write(to, true) } else PdfRendererPreV(from, how).use { it.write(to, true) }
+            } }
             Os.lseek(out, 0, OsConstants.SEEK_SET)
             return FileInputStream(out).readBytes()
         } finally {
