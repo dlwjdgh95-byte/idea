@@ -200,7 +200,7 @@ const is = (what, got, want) => {
   };
   const putting = async () => {
   let p = await open(416, 940);
-  const come = (p, n, more = {}) => p.evaluate(a => { S.taken = [...S.taken, ...a]; App.on('taken', a.length); }, Array.from({ length: n }, (_, i) => ({ ...fresh('x' + (i + 1)), ...more, ...more[i] })));
+  const come = (p, n, more = {}) => p.evaluate(a => { S.taken = [...[...a].reverse(), ...S.taken]; App.on('taken', a.length); }, Array.from({ length: n }, (_, i) => ({ ...fresh('x' + (i + 1)), ...more, ...more[i] })));
   const read = (p, id, x) => p.evaluate(([id, x]) => { [...S.taken, ...S.docs].find(d => d.id === id).x = x; App.on('read', id); }, [id, x]);
   await p.click('.holder[data-id=t0]'); await p.click('#add'); await shot(p, 'add'); await p.click('[data-a=cam]');
   await come(p, 1);
@@ -240,8 +240,8 @@ const is = (what, got, want) => {
   is('and shows its pages', await p.textContent('.big .count'), '3쪽');
 
   // What the phone reads
-  await home(p); await come(p, 2); await read(p, 'x1', '가족관계증명서(상세)\n1 / 2'); await read(p, 'x2', '2 / 2');
-  is('pages that count themselves become one, named after what they say', [await p.locator('.out').count(), await p.inputValue('#fn')], [0, '가족관계증명서']);
+  await home(p); await come(p, 2); await read(p, 'x2', '가족관계증명서(상세)\n1 / 2'); await read(p, 'x1', '2 / 2');
+  is('pages that count themselves become one in their order, named after what they say', [await p.locator('.out').count(), await p.inputValue('#fn'), await p.locator('.pg').evaluateAll(a => a.map(x => x.dataset.id))], [0, '가족관계증명서', ['x2', 'x1']]);
   await shot(p, 'new-read'); await back(p); await back(p); await p.waitForTimeout(30);
   await come(p, 1); await p.fill('#fn', '내 것'); await read(p, 'x1', '주민등록증\n홍길동\n900514-1234567\n2019.6.7.');
   is('a written name is not changed, a topic that fits is chosen', [await p.inputValue('#fn'), await p.textContent('.chips [aria-pressed=true]')], ['내 것', '신분']);
@@ -250,6 +250,13 @@ const is = (what, got, want) => {
   await calls(p); await p.click('[data-a=fyes]'); is('one tap keeps them', (await calls(p))[0][4], '[["주민등록번호","900514-1234567"],["발급일","2019-06-07"]]');
   await p.click('.tiles [data-a=words]'); await shot(p, 'words'); await calls(p); await p.click('.words button >> nth=1'); is('a piece of the text is copied', await calls(p), [['copyText', '홍길동']]); await back(p);
   await home(p); await p.fill('#q', '홍길'); is('search finds what is written in it', [await p.locator('#list .row').count(), await p.textContent('.near mark')], [1, '홍길']); await shot(p, 'search'); await home(p);
+
+  // Put in before it was read
+  const hid = 'late'; await come(p, 1, { id: hid }); await p.click('[data-a=put]'); await p.waitForTimeout(80);
+  is('put in unread, it waits under a plain name', /^서류 /.test(await p.textContent('#left h2')), true);
+  await read(p, hid, '운전면허증\n홍길동'); await p.waitForTimeout(60);
+  is('read later, it gets its name and its topic', [await p.textContent('#left h2'), (await p.textContent('.meta')).slice(0, 2)], ['운전면허증', '신분']);
+  await p.click('#toast button'); is('and that can be taken back', /^서류 /.test(await p.textContent('#left h2')), true); await p.evaluate(id => { S.docs = S.docs.filter(d => d.id !== id); refresh(); }, hid); await home(p);
 
   // Binding what is already here, and the order of pages
   await p.click('.holder[data-id=t1]'); await p.click('[data-a=sel]'); await p.click('.ck >> nth=1'); await p.click('.ck >> nth=2'); await p.click('[data-a=mbind]'); await shot(p, 'bind'); await fits(p, 'bind');
@@ -270,7 +277,8 @@ const is = (what, got, want) => {
   // Topics, settings, backup
   await home(p); await p.click('[data-a=newtopic]'); await p.fill('#tn', '여행'); await shot(p, 'topic-new'); await p.click('[data-a=tput]');
   is('a new topic', (await p.locator('.film b').allTextContents()).at(-1), '여행');
-  await hold(p, '.holder[data-id=t4]'); await touch(p, 'touchEnd'); await p.click('#menu [data-a=topicdel]'); await shot(p, 'topic-del'); await calls(p); await p.click('[data-a=topicgo]');
+  await hold(p, '.holder[data-id=t4]'); await touch(p, 'touchEnd'); await p.click('#menu [data-a=topicdel]'); await shot(p, 'topic-del'); await calls(p);
+  is('where they go is for the person to choose', await p.isDisabled('[data-a=topicgo]'), true); await p.click('.chips [data-t] >> nth=0'); await p.click('[data-a=topicgo]');
   is('a topic with documents gives them away first', (await calls(p)).map(c => c[0]), ['move', 'topics']);
   await p.click('#toast button'); is('undo brings the topic back', (await calls(p)).map(c => c[0]), ['topics', 'move']);
   await p.click('[data-a=menu]'); await p.click('[data-n=lock]'); await shot(p, 'settings');
@@ -288,6 +296,7 @@ const is = (what, got, want) => {
   await p.evaluate(() => App.on('restored', 2)); is('restored', await p.textContent('#toast span'), '2개 가져옴');
 
   await p.fill('#q', 'm0000'); is('search finds a number', await p.locator('#list .row').count(), 1);
+  await p.fill('#q', 'M0-000 여권'); is('blanks, hyphens and the order of words do not matter', [await p.locator('#list .row').count(), (await p.textContent('.near mark')).slice(0, 5)], [1, 'M0000']);
   await p.fill('#q', '없는 것'); is('search finds nothing', await p.locator('#list .none').count(), 1);
   await p.evaluate(() => { S.lock = true; refresh(); App.on('hide'); }); is('hidden when away, with a lock on', await p.evaluate(() => document.body.style.visibility), 'hidden');
   await p.evaluate(() => App.on('show', true)); is('kept when back', await p.inputValue('#q'), '없는 것');

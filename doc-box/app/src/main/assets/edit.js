@@ -10,10 +10,6 @@ const Scene = { back: null, open: () => !$('#scene').hidden, close() { $('#scene
 const TOOLS = [['turn', 'turn', '돌리기'], ['crop', 'crop', '자르기'], ['flat', 'flat', '펴기'], ['hide', 'hide', '가리기'], ['tint', 'tint', '색']];
 const RATIOS = [['자유', 0], ['여권 사진', 35 / 45], ['반명함', 3 / 4], ['신분증', 85.6 / 54], ['정사각', 1]];
 const TINTS = [['', '원래 색'], ['clear', '선명하게'], ['paper', '흰 종이'], ['gray', '흑백']];
-const HELP = {
-  flat: '네 귀퉁이에 점 맞추기',
-  hide: '가릴 곳 긋기',
-};
 
 const Edit = {
   d: null,
@@ -100,11 +96,11 @@ const Edit = {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
     $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.tool;
     $('[data-a=esave]').disabled = !Edit.changed() && !Edit.touched;
-    const t = Edit.tool, go = l => `<button class="btn" data-a="eapply" ${t === 'hide' && !Edit.box.length ? 'disabled' : ''}>${l}</button>`;
+    const t = Edit.tool, go = `<button class="ib yes" data-a="eapply" aria-label="적용" ${t === 'hide' && !Edit.box.length ? 'disabled' : ''}>${ic('check')}</button>`;
     $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로</button>' : '')
       : t === 'tint' ? `<div class="tags">${TINTS.map(([c, l]) => `<button class="tag" data-a="etint" data-c="${c}" aria-pressed="${Edit.now().c === c}">${l}</button>`).join('')}</div>`
-        : t === 'crop' ? `<div class="tags">${RATIOS.map(([l, r]) => `<button class="tag" data-a="eratio" data-r="${r}" aria-pressed="${Edit.ratio === r}">${l}</button>`).join('')}</div>${go('자르기')}`
-          : `<p>${HELP[t]}</p>${go(t === 'flat' ? '펴기' : '가리기')}`;
+        : t === 'crop' ? `<div class="tags">${RATIOS.map(([l, r]) => `<button class="tag" data-a="eratio" data-r="${r}" aria-pressed="${Edit.ratio === r}">${l}</button>`).join('')}</div>${go}`
+          : `<p>${t === 'hide' && !Edit.box.length ? `<span role="img" aria-label="가릴 곳 긋기">${ic('tap')}${ic('hide')}</span>` : ''}</p>${go}`;
   },
 
   /** The frame, corners or bars over the picture. */
@@ -286,7 +282,7 @@ const Values = {
   d: null,
   open(d) {
     Values.d = d;
-    scene(`<div class="ebar"><button class="ib" data-a="vclose" aria-label="닫기">${ic('x')}</button><h2>값 적기</h2><button class="btn" data-a="vsave">저장</button></div>
+    scene(`<div class="ebar"><button class="ib" data-a="vclose" aria-label="닫기">${ic('x')}</button><h2>정보</h2><button class="btn" data-a="vsave">저장</button></div>
       <div class="look">${d.pages ? pagesOf(d) : `${none('file', '')}`}</div>
       <div id="vals"><div id="rows"></div><div class="tags" id="pre"></div></div>`, Values.leave, 'viewing');
     d.m.forEach(([k, v]) => Values.row(k, v));
@@ -297,7 +293,7 @@ const Values = {
   row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
     r.className = `vr ${read}`;
-    r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="값의 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="이 칸 지우기">${ic('x')}</button>`;
+    r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="정보 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="이 칸 지우기">${ic('bin')}</button>`;
     r.querySelectorAll('input').forEach(i => { i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('autocorrect', 'off'); });
     const [a, b] = r.querySelectorAll('input');
     a.value = k; b.value = v;

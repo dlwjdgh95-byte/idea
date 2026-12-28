@@ -186,26 +186,36 @@ class MainActivity : Activity() {
     private fun readOn() {
         if (reading.isShutdown) return
         reading.execute {
-            val notes = getSharedPreferences("reading", MODE_PRIVATE)
             while (visible && Session.open && !isDestroyed) {
-                val d = runCatching { vault.unread(rough) }.getOrNull() ?: break
-                // The reader is not ours. If it took the whole app down with a file, that file is left alone.
-                val text = if (notes.getString("now", "") == d.blob) "" else {
-                    notes.edit().putString("now", d.blob).commit()
-                    try { Reader.read(vault.bytes(d.id), d) } catch (e: Throwable) { "" }
-                }
-                val kept = runCatching { vault.read(d.id, d.blob, text) }.isSuccess
-                notes.edit().clear().commit()
-                if (!kept) break
+                val d = runCatching { vault.unread(rough + unreadable) }.getOrNull() ?: break
+                val text = careful(d.blob, "") { Reader.read(vault.bytes(d.id), d) }
+                if (text == null) { unreadable += d.id; continue }
+                if (runCatching { vault.read(d.id, d.blob, text) }.isFailure) break
                 tell("read", d.id)
             }
         }
+    }
+    /** What could not be read this time. It is tried again when the app starts anew. */
+    private val unreadable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The reader is not ours. A file it failed with three times, or took the whole app down with, is left alone: then this is [otherwise]. */
+    private fun <T : Any> careful(key: String, otherwise: T, f: () -> T): T? {
+        val notes = getSharedPreferences("reading", MODE_PRIVATE)
+        val n = runCatching { notes.getInt(key, 0) }.getOrDefault(0)
+        if (n >= 3) return otherwise
+        notes.edit().putInt(key, n + 1).commit()
+        return try { f().also { notes.edit().remove(key).commit() } } catch (e: Throwable) { null }
     }
 
     /** The topics stand in the share sheet of other apps, and in the menu of the app's icon. Not while a lock hides them. */
     private fun publish() = runCatching {
         val m = getSystemService(ShortcutManager::class.java)
-        if (Session.locks) return@runCatching m.removeAllDynamicShortcuts()
+        if (Session.locks) {
+            val old = m.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED or ShortcutManager.FLAG_MATCH_PINNED or ShortcutManager.FLAG_MATCH_DYNAMIC).map { it.id }
+            m.removeAllDynamicShortcuts()
+            m.removeLongLivedShortcuts(old)
+            return@runCatching m.disableShortcuts(old)
+        }
         val all = vault.topics.take(minOf(4, m.maxShortcutCountPerActivity)).mapIndexed { i, t ->
             ShortcutInfo.Builder(this, "t:" + t.id).setShortLabel(t.name).setLongLabel(t.name).setRank(i)
                 .setIcon(Icon.createWithAdaptiveBitmap(folder(Color.parseColor(t.color))))
@@ -214,6 +224,7 @@ class MainActivity : Activity() {
                 .build()
         }
         m.removeLongLivedShortcuts(m.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED).map { it.id } - all.map { it.id }.toSet())
+        m.enableShortcuts(all.map { it.id })
         m.setDynamicShortcuts(all)
     }
 
@@ -277,12 +288,15 @@ class MainActivity : Activity() {
         try {
             // Someone was faster: it is gone, or was edited by hand.
             if (vault.doc(d.id)?.blob != d.blob) return
-            val e = Corners.first(Pictures.decode(vault.bytes(d.id), 1200))
-            if (!e.empty) vault.edit(d.id, e.json(), 4000)
+            val t = careful("t" + d.blob, Corners.Tidied(Edit.NONE, null)) { Corners.safe(Pictures.decode(vault.bytes(d.id), 2400), Reader::read) } ?: return
+            if (vault.doc(d.id)?.blob != d.blob) return
+            if (!t.edit.empty) vault.edit(d.id, t.edit.json(), 4000)
+            if (t.text != null) vault.doc(d.id)?.let { vault.read(d.id, it.blob, t.text.take(Reader.MOST)) }
         } catch (e: Throwable) { // the photo stays as it came
         } finally {
             rough -= d.id
             tell("tidy", d.id)
+            tell("read", d.id)
         }
     }
 
@@ -361,7 +375,7 @@ class MainActivity : Activity() {
                 .put("restoring", restoreFrom != null)
                 .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks).put("tidy", Session.tidy)
                 .put("secure", Session.secure(this@MainActivity))
-                .put("at", at).put("want", want)
+                .put("at", at).put("want", want).put("rough", JSONArray(rough.toList()))
                 .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
                 .toString()
         } catch (e: Exception) {

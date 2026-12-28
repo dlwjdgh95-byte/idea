@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,15 +42,53 @@ class PagesTest {
     private fun colours(d: Doc) = PicturePdf.pagesOf(v.bytes(d.id), d).map { p -> Pictures.decode(p.jpg, 50).getPixel(10, 10) }.toList()
     private fun same(want: List<Int>, got: List<Int>) { assertEquals(want.size, got.size); want.zip(got).forEach { (a, b) -> assertTrue("$want $got", near(a, b)) } }
 
-    @Test fun `new photos become one document, and leave nothing behind`() {
+    @Test fun `new photos become one document, and wait in the bin`() {
         val (a, b, c) = listOf(Color.RED, Color.GREEN, Color.BLUE).map(::take)
         val d = v.bind(listOf(b.id, a.id, c.id))!!
         assertEquals(listOf("application/pdf", 3, "new"), listOf(d.mime, d.pages, d.stage))
         same(listOf(Color.GREEN, Color.RED, Color.BLUE), colours(d))
         assertEquals(listOf(d.id), v.unnamed.map { it.id })
+        assertEquals(setOf(a.id, b.id, c.id), v.bin.map { it.id }.toSet())
+        v.drop(v.bin.map { it.id })
         assertEquals(d.now.names.toSet(), File(dir, "files").list()!!.toSet())
         v.commit(d.id, "계약서", v.topics[1].id)
         assertEquals("계약서.pdf", Vault(dir, PlainWrap).doc(d.id)!!.file)
+    }
+
+    private fun seen(v: Vault, id: String, x: Float, y: Float) = Pictures.decode(v.bytes(id), 4000).let { it.getPixel((it.width * x).toInt(), (it.height * y).toInt()) }
+
+    @Test fun `what an older version hid stays hidden however often it is edited`() {
+        val v = Vault(tmp.newFolder("hidden"), PlainWrap)
+        val d = v.take(jpg(Color.RED), "a.jpg", null)
+        v.commit(d.id, "신분증", v.topics[0].id)
+        v.replace(d.id, Edit.save(v.bytes(d.id), v.doc(d.id)!!, Edit.pages("""{"0":{"s":[["hide",0,0,1,0.5]],"c":""}}""")))
+        for (w in listOf("0.9", "0.8", "0.7")) {
+            v.edit(d.id, """{"0":{"s":[["crop",0,0,$w,1]],"c":""}}""")
+            assertTrue(Color.red(seen(v, d.id, .5f, .2f)) < 30)
+            assertNull(v.doc(d.id)!!.steps)
+        }
+        v.revert(d.id)
+        assertTrue(Color.red(seen(v, d.id, .5f, .2f)) > 200)
+    }
+
+    @Test fun `a page taken out does not come back with an edit`() {
+        val v = Vault(tmp.newFolder("out"), PlainWrap)
+        val d = v.bind(listOf(Color.RED, Color.GREEN, Color.BLUE).map { v.take(jpg(it), "a.jpg", null).id })!!
+        v.pages(d.id, listOf(2))
+        repeat(2) { v.edit(d.id, """{"0":{"s":[["turn"]],"c":""}}""") }
+        assertEquals(1, v.doc(d.id)!!.pages)
+    }
+
+    @Test fun `photos bound while they are put in wait in the bin with their originals`() {
+        val v = Vault(tmp.newFolder("bin"), PlainWrap)
+        val a = v.take(jpg(Color.RED), "a.jpg", null)
+        val b = v.take(jpg(Color.GREEN), "b.jpg", null)
+        v.edit(a.id, """{"0":{"s":[["crop",0,0,0.5,0.5]],"c":""}}""", 4000)
+        v.commit(v.bind(listOf(a.id, b.id))!!.id, "둘", v.topics[0].id)
+        assertEquals(setOf(a.id, b.id), v.bin.map { it.id }.toSet())
+        v.unbin(listOf(a.id)); v.revert(a.id)
+        assertEquals(300, v.doc(a.id)!!.w)
+        assertEquals(v.topics[0].id, v.doc(a.id)!!.topic)
     }
 
     @Test fun `documents in the box are bound, and binding can be taken back`() {
@@ -149,12 +188,23 @@ class PagesTest {
         assertEquals(1f, got[5], .01f); assertEquals(1f, got[7], .01f); assertEquals(120f / 900, got[0], .015f)
     }
 
+    @Test fun `a new photo changes only where there is writing, and none of it is cut off`() {
+        val photo = shot(Color.rgb(110, 80, 50), 130f, 120f, 760f, 160f, 740f, 1060f, 100f, 1010f)
+        val page = "가족관계증명서 홍길동 1990년 5월 14일 서울특별시"
+        val good = Corners.safe(photo) { page }
+        assertTrue(good.edit.json().contains("flat")); assertEquals(page, good.text)
+        assertTrue(Corners.safe(photo) { "SALE" }.edit.empty)
+        // The whole photo holds more than what would be left of it.
+        val two = Corners.safe(photo) { b -> if (b.width == photo.width && b.height == photo.height) page + page else page }
+        assertFalse(two.edit.json().contains("flat")); assertNull(two.text)
+    }
+
     @Test fun `paper gets flat and white, a drawn picture and a portrait stay`() {
         val e = Corners.first(shot(Color.rgb(110, 80, 50), 130f, 120f, 760f, 160f, 740f, 1060f, 100f, 1010f))
         assertTrue(e.json(), "flat" in e.json() && "paper" in e.json())
         assertTrue(Corners.first(page()).empty)
         assertTrue(Corners.first(noisy(Bitmap.createBitmap(700, 900, Bitmap.Config.ARGB_8888).also {
-            it.eraseColor(Color.rgb(120, 170, 220)); Canvas(it).drawOval(200f, 150f, 500f, 550f, Paint().apply { color = Color.rgb(220, 180, 150) })
+            it.eraseColor(Color.rgb(205, 210, 215)); Canvas(it).drawOval(200f, 150f, 500f, 550f, Paint().apply { color = Color.rgb(220, 180, 150) })
         })).empty)
         assertNotNull(e)
     }

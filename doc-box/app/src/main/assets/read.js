@@ -115,7 +115,9 @@ const Read = {
         const end = out.find(x => x[0] === '만료일')?.[1];
         add('발급일', a.filter(d => d !== end && !d.endsWith('-01-01') && new Date(d) <= new Date()).at(-1));
       } else {
-        add('발급일', when(/발\s*(급|행)\s*(연\s*월\s*)?일(자)?/) || (own ? Read.dates(text).filter(d => new Date(d) <= new Date()).at(-1) : ''));
+        // Papers from an office end with the day, alone on its line.
+        const alone = kind && kind !== '통장사본' ? rows.filter(r => /^\D{0,3}(?:19|20)\d\d\s?[-./년]\s?\d{1,2}\s?[-./월]\s?\d{1,2}\s?[.일]?\s*$/.test(r)).map(r => Read.dates(r)[0]).filter(d => d && new Date(d) <= new Date()).at(-1) : '';
+        add('발급일', when(/발\s*(급|행)\s*(연\s*월\s*)?일(자)?/) || alone || (own ? Read.dates(text).filter(d => new Date(d) <= new Date()).at(-1) : ''));
         add('만료일', when(/만\s*료\s*(연\s*월\s*)?일|유\s*효\s*기\s*(간|한)|만\s*기\s*일/));
       }
     }

@@ -33,6 +33,26 @@ object Corners {
         return Edit(listOfNotNull(flat), if (card(seen).not() && dull(seen)) "paper" else "")
     }
 
+    /** What a new photo gets by itself, and what is written in it then, when that was looked at. */
+    class Tidied(val edit: Edit, val text: String?)
+
+    /** Like [first], but only for a photo with writing in it, and never so that some of the writing is cut off. */
+    fun safe(b: Bitmap, read: (Bitmap) -> String): Tidied {
+        val e = first(small(b, 1200))
+        if (e.empty) return Tidied(e, null)
+        fun letters(s: String) = s.count(Char::isLetterOrDigit)
+        val whole = read(b)
+        // A portrait, a room or a thing on a table is no paper.
+        if (letters(whole) < WRITING) return Tidied(Edit.NONE, whole)
+        val text = read(e.on(b))
+        if (letters(text) >= letters(whole) * .9f) return Tidied(e, text)
+        // Two pages side by side, or several sheets: all of it stays, only whiter.
+        val s = small(b, 600)
+        return Tidied(if (!card(s) && dull(s)) Edit(emptyList(), "paper") else Edit.NONE, null)
+    }
+
+    private const val WRITING = 20
+
     /** Made by a computer and not by a camera, which never gives the same tone twice in a row. */
     private fun drawn(b: Bitmap): Boolean {
         val row = IntArray(b.width)
@@ -51,14 +71,18 @@ object Corners {
     private fun dull(b: Bitmap): Boolean {
         val s = small(b, 120)
         val px = IntArray(s.width * s.height).also { s.getPixels(it, 0, s.width, 0, 0, s.width, s.height) }
-        var pale = 0; var white = 0
+        var pale = 0; var white = 0; var skin = 0
+        fun middle(shift: Int) = IntArray(px.size) { px[it] shr shift and 255 }.also { it.sort() }[px.size / 2].coerceAtLeast(1)
+        val tone = middle(16).toFloat() / middle(0)
         for (p in px) {
             val r = p shr 16 and 255; val g = p shr 8 and 255; val c = p and 255
             val hi = max(r, max(g, c)); val lo = min(r, min(g, c))
             if (lo >= 248) white++
             if (hi > 90 && hi - lo < 28 + hi / 8) pale++
+            if (hi > 90 && r > g && r > c * tone * 1.22f) skin++
         }
-        return pale > px.size * .72 && white < px.size * .5
+        // Someone's portrait before a pale wall is not paper.
+        return pale > px.size * .72 && white < px.size * .5 && skin < px.size * .06
     }
 
     private fun small(b: Bitmap, longest: Int): Bitmap {

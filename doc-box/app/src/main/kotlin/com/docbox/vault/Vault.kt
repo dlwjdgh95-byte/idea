@@ -213,7 +213,9 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         val pages = Edit.pages(steps)
         if (pages.isEmpty()) return if (d.steps != null) revert(id) else Unit
         val b = d.base
-        replace(id, Edit.save(blob(b.blob).use { it.readBytes() }, b, pages, longest), steps)
+        // Changed before in a way nobody wrote down, as 1.1 did or when pages were taken out: these steps do not lead there from the original.
+        val known = d.orig == null || d.steps != null
+        replace(id, Edit.save(blob(b.blob).use { it.readBytes() }, b, pages, longest), steps.takeIf { known })
     }
 
     /** Takes back every edit. */
@@ -242,14 +244,12 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         val now = System.currentTimeMillis()
         synchronized(this) {
             val gone = from.map { it.id }.toSet()
-            // Pictures that were never put in the box are still where they came from.
             val at = _docs.indexOfFirst { it.id == first.id }
             save(docs = _docs.flatMapIndexed { i, d ->
-                val rest = if (d.id !in gone) listOf(d) else if (d.stage == "new") emptyList() else listOf(d.copy(stage = "bin", binned = now))
+                val rest = listOf(if (d.id in gone) d.copy(stage = "bin", binned = now) else d)
                 if (i == at) listOf(one) + rest else rest
             })
         }
-        from.filter { it.stage == "new" }.forEach { d -> d.blobs.forEach(::erase) }
         return one
     }
 

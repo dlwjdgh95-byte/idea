@@ -75,7 +75,7 @@ function live(texts) {
   let n = 0;
   const come = k => setTimeout(() => {
     const a = Array.from({ length: k }, () => ({ id: 'x' + ++n, k: 'x' + n, n: '20261228_10101' + n, f: 'jpg', mime: 'image/jpeg', pages: 1, w: 210, h: 297, thumb: true, m: [], t: '' }));
-    S.taken = [...a, ...S.taken]; App.on('taken', k);
+    S.taken = [...[...a].reverse(), ...S.taken]; App.on('taken', k); // the newest first, as the phone keeps them
     a.forEach((d, i) => setTimeout(() => { const x = [...S.taken, ...S.docs].find(y => y.id === d.id); if (x) { x.x = texts[(+d.id.slice(1) - 1) % texts.length]; App.on('read', d.id); } }, 700 + i * 300));
   }, 300);
   const was = Native.pick;
