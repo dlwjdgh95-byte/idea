@@ -235,7 +235,60 @@ class VaultTest {
         assertArrayEquals(v.bytes(a.id), x.bytes(a.id))
     }
 
+    private fun damage(vararg names: String) = names.forEach { n -> File(dir, n).let { it.writeBytes(it.readBytes().also { b -> b[b.size - 3] = (b[b.size - 3] + 1).toByte() }) } }
+    private fun turned(id: String) = v.replace(id, Edit.save(v.bytes(id), v.doc(id)!!, mapOf(0 to Edit(listOf(step("turn")), ""))))
+
+    @Test fun `a document edited twice keeps its name when the newest list is damaged`() {
+        val a = put("여권.png", png(), topic = 1)
+        v.edit(a.id, "여권", a.topic, listOf("번호" to "1"))
+        val first = v.bytes(a.id)
+        turned(a.id); turned(a.id)
+        damage("list")
+        val x = Vault(dir, PlainWrap)
+        assertEquals("여권" to listOf("번호" to "1"), x.doc(a.id)!!.let { it.name to it.memo })
+        assertArrayEquals(first, x.bytes(a.id))
+        assertEquals("and the newest edit is beside it", 2, x.docs.size)
+    }
+
+    @Test fun `a backup gives nameless documents their names back, and replaces damaged files`() {
+        val a = put("여권.png", png(), topic = 1)
+        val b = put("등본.txt", "가짜".toByteArray(), topic = 3)
+        val c = put("통장.png", png(), topic = 3)
+        v.edit(a.id, "여권", a.topic, listOf("번호" to "1"))
+        turned(c.id)
+        val file = backup("password")
+        val seen = v.docs.associate { it.id to listOf(it.name, it.memo, it.w, it.orig != null) }
+        damage("list", "list.before", "files/${b.id}")
+        val x = Vault(dir, PlainWrap)
+        assertTrue(x.docs.all { it.name.startsWith("되찾은 서류") })
+        val named = x.docs.first { it.id == a.id }
+        assertThrows(IOException::class.java) { Backup.read(x, "password", ByteArrayInputStream(file.copyOf(file.size - 10))) }
+        assertArrayEquals("a failed try harms nothing", png(), x.bytes(named.id))
+        assertEquals(3, Backup.read(x, "password", ByteArrayInputStream(file)))
+        for (y in listOf(x, Vault(dir, PlainWrap))) {
+            assertEquals(seen, y.docs.filter { it.id in seen }.associate { it.id to listOf(it.name, it.memo, it.w, it.orig != null) })
+            assertEquals("가짜", String(y.bytes(b.id)))
+            y.docs.forEach { d -> y.bytes(d.id) }
+        }
+        assertEquals(0, Backup.read(x, "password", ByteArrayInputStream(file)))
+    }
+
     // Names and places
+
+    @Test fun `a png loses its place too, and stays whole`() {
+        val plain = png()
+        val tiff = "II".toByteArray() + byteArrayOf(42, 0, 8, 0, 0, 0, 1, 0, 0x25, 0x88.toByte(), 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0) +
+            byteArrayOf(1, 0, 1, 0, 2, 0, 2, 0, 0, 0, 'N'.code.toByte(), 0, 0, 0, 0, 0, 0, 0)
+        val body = "eXIf".toByteArray() + tiff
+        fun sum(b: ByteArray) = java.nio.ByteBuffer.allocate(4).putInt(java.util.zip.CRC32().apply { update(b) }.value.toInt()).array()
+        val at = 33 // after the first piece
+        val raw = plain.copyOf(at) + byteArrayOf(0, 0, 0, tiff.size.toByte()) + body + sum(body) + plain.copyOfRange(at, plain.size)
+        val out = Place.blank(raw)
+        val piece = out.copyOfRange(at + 4, at + 4 + body.size)
+        assertTrue(piece.drop(4 + 26).all { it == 0.toByte() })
+        assertArrayEquals(sum(piece), out.copyOfRange(at + 4 + body.size, at + 8 + body.size))
+        assertArrayEquals(plain.copyOfRange(at, plain.size), out.copyOfRange(at + 8 + body.size, out.size))
+    }
 
     @Test fun `only a real ending is taken off a name`() {
         val want = mapOf(

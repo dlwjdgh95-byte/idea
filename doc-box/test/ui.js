@@ -122,7 +122,18 @@ const is = (what, got, want) => {
   await hold(p, '.q[data-id=b]'); await touch(p, 'touchEnd'); await shot(p, 'doc-menu'); await fits(p, 'document menu');
   await p.click('#menu .mv >> nth=0'); is('the menu copies a value', (await calls(p)).at(-1), ['copyText', 'M00000000']);
   await hold(p, '.holder[data-id=t2]'); await touch(p, 'touchEnd'); await p.click('#menu [data-w=first]');
-  is('the menu moves without carrying', (await order())[0], '자격증');
+  is('the menu moves without carrying', (await order())[0], '자격증'); await back(p);
+  { // the other hand touches while a card is carried
+    const was = await order(), [x, y] = await hold(p, '.holder[data-id=t0]'), [X, Y] = await mid(p, `.holder[data-id=${was[0] === '자격증' ? 't2' : 't0'}]`);
+    await touch(p, 'touchMove', [x, y - 20]); await touch(p, 'touchStart', [x, y - 20], [390, 300]); await touch(p, 'touchMove', [X, Y], [390, 310]); await p.waitForTimeout(80);
+    await touch(p, 'touchEnd'); await p.waitForTimeout(80);
+    is('another finger does not leave a card in the air', [await p.locator('.carried,.sorting').count(), (await order())[0]], [0, '사진']);
+    await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchMove', [200, 600]); await p.evaluate(() => refresh());
+    is('a screen drawn anew ends the carrying', await p.evaluate(() => [!!Drag.el, !!Hold.el]), [false, false]); await touch(p, 'touchEnd');
+  }
+  await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await p.click('#menu [data-w=down]'); await p.click('#menu [data-w=down]');
+  is('several steps from one menu', [(await order()).indexOf('신분증') > 1, await p.isVisible('#menu')], [true, true]); await back(p);
+  is('focus goes back to where the menu came from', await p.evaluate(() => [document.activeElement.dataset.t, document.querySelector('#app').inert]), ['t1', false]);
   { // a plain scroll neither holds nor carries
     const [x, y] = await mid(p, '.holder[data-id=t0]');
     await touch(p, 'touchStart', [x, y]); for (let i = 1; i < 6; i++) await touch(p, 'touchMove', [x, y - i * 20]); await p.waitForTimeout(450); await touch(p, 'touchEnd');
@@ -140,7 +151,7 @@ const is = (what, got, want) => {
   await p.click('[data-a=mshare]');
   is('several at once', await calls(p), [['share', '["c","f"]']]);
   await p.click('[data-a=sel]'); await p.click('.ck >> nth=0'); await p.click('[data-a=mmove]'); await p.click('.chips button >> nth=0'); await p.click('[data-a=mgo]');
-  is('move to another topic', (await calls(p))[0], ['move', '["c"]', 't2']); await p.click('#toast button'); await calls(p);
+  is('move to another topic', (await calls(p))[0], ['move', '["c"]', 't0']); await p.click('#toast button'); await calls(p);
   await p.click('.row[data-id=c] [data-a=copy]');
   is('a long pdf says only its first page is copied', (await p.textContent('#toast')).includes('첫 쪽'), true);
 
@@ -194,11 +205,20 @@ const is = (what, got, want) => {
   const saved = JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2]);
   is('what is saved', [saved[0].s[0], saved[0].s[1][0], saved[0].s[1][1] > .06], [['turn'], 'crop', true]);
   is('back on the document', await p.isVisible('.tiles'), true);
-  await p.click('[data-a=docmenu]'); await p.click('[data-a=revert]'); is('the original can come back', (await calls(p)).at(-1), ['revert', 'f']);
+  await p.click('[data-a=docmenu]'); await p.click('[data-a=revert]'); await p.click('[data-a=revertgo]'); is('the original can come back', (await calls(p)).at(-1), ['revert', 'f']);
   await home(p); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=c] strong'); await p.click('.big');
   await p.evaluate(() => { document.querySelector('.pages').scrollLeft = 9999; }); await p.waitForTimeout(100);
   is('pages are counted', await p.textContent('#full .count'), '3 / 3'); await back(p);
-  await p.click('[data-a=editor]'); await p.waitForTimeout(100); await p.click('[data-a=enext]'); await p.click('[data-t=turn]'); await p.waitForTimeout(100); await p.click('[data-a=esave]');
+  await p.click('[data-a=editor]'); await p.waitForTimeout(100);
+  const bar = async () => { await p.click('[data-t=hide]'); const b = await p.locator('#over').boundingBox(); await p.mouse.move(b.x + 40, b.y + 40); await p.mouse.down(); await p.mouse.move(b.x + 140, b.y + 60, { steps: 3 }); await p.mouse.up(); };
+  await bar(); await p.click('[data-a=enext]'); await p.waitForTimeout(80); await bar(); await p.click('[data-t=crop]'); await p.waitForTimeout(80); await p.click('[data-t=crop]'); await bar(); await p.click('[data-t=turn]'); await p.waitForTimeout(80);
+  is('a bar that was drawn is never lost by going on', await p.evaluate(() => [Edit.pages[0], Edit.pages[1]].map(x => x.s.map(y => y[0]).join())), ['hide', 'hide,hide,turn']);
+  { const [x, y] = await mid(p, '#stage');
+    await touch(p, 'touchStart', [x - 30, y], [x + 30, y]); for (let i = 1; i <= 5; i++) await touch(p, 'touchMove', [x - 30 - i * 15, y], [x + 30 + i * 15, y]); await touch(p, 'touchEnd'); await p.waitForTimeout(50);
+    is('the page can be magnified while editing', await p.evaluate(() => Edit.view.s > 2.5), true); await bar(); await shot(p, 'edit-zoom');
+    is('and a bar is still where the finger was', await p.evaluate(() => { const b = document.querySelector('.bar0').getBoundingClientRect(); return Edit.box.length === 1 && b.width > 90 && b.width < 110; }), true); }
+  for (let i = 0; i < 6; i++) await p.click('[data-a=eundo]').catch(() => {});
+  await p.waitForTimeout(80); await p.evaluate(() => { Edit.pages = {}; Edit.done = []; Edit.page = 1; Edit.pick(null); Edit.show(); }); await p.waitForTimeout(80); await p.click('[data-t=turn]'); await p.waitForTimeout(100); await p.click('[data-a=esave]');
   is('a pdf is told about first', (await p.textContent('#sheet h2')).includes('PDF'), true); await shot(p, 'edit-pdf');
   await p.click('#sheet [data-a=esave]'); is('only that page', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[1].s, [['turn']]);
 

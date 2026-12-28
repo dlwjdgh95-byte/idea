@@ -13,7 +13,7 @@ const TINTS = [['', '원래 색'], ['clear', '선명하게'], ['paper', '흰 종
 const HELP = {
   crop: '모서리나 가운데를 끌어 남길 곳을 정하세요.',
   flat: '비뚤게 찍힌 서류의 네 귀퉁이에 점을 맞추면 반듯하게 펴져요.',
-  hide: '가릴 곳을 손가락으로 그으세요. 주민등록번호 뒷자리처럼 보내면 안 되는 곳에 써요.',
+  hide: '가릴 곳을 손가락으로 그으세요. 두 손가락으로 키우면 작은 번호도 가리기 쉬워요.',
 };
 
 const Edit = {
@@ -25,6 +25,7 @@ const Edit = {
       <div id="stage"><div class="wrap"><img alt="" draggable="false"><div id="over"></div></div></div>
       ${d.pages > 1 ? `<div class="pager"><button class="ib" data-a="eprev" aria-label="앞 쪽">${ic('back')}</button><span></span><button class="ib flip" data-a="enext" aria-label="다음 쪽">${ic('back')}</button></div>` : ''}
       <div id="opts"></div><div class="tools">${TOOLS.map(([a, i, l]) => `<button data-a="etool" data-t="${a}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`, Edit.leave);
+    Edit.view = { s: 1, x: 0, y: 0 };
     Edit.show();
   },
   now: () => Edit.pages[Edit.page] ||= { s: [], c: '' },
@@ -38,6 +39,7 @@ const Edit = {
     next.onload = () => {
       if (n !== Edit.n || !Edit.d) return;
       i.src = next.src;
+      if (Edit.w !== next.naturalWidth || Edit.h !== next.naturalHeight) Edit.view = { s: 1, x: 0, y: 0 };
       Edit.w = next.naturalWidth; Edit.h = next.naturalHeight;
       $('#stage').classList.remove('wait');
       Edit.fit(); Edit.tools();
@@ -50,7 +52,12 @@ const Edit = {
   },
   fit() {
     const st = $('#stage'), k = Math.min((st.clientWidth - 36) / Edit.w, (st.clientHeight - 36) / Edit.h), w = $('#stage .wrap');
-    w.style.width = Edit.w * k + 'px'; w.style.height = Edit.h * k + 'px';
+    const v = Edit.view, W = Edit.w * k * v.s, H = Edit.h * k * v.s;
+    const mx = Math.max(0, (W - st.clientWidth) / 2 + 50), my = Math.max(0, (H - st.clientHeight) / 2 + 50);
+    if (v.s === 1) v.x = v.y = 0;
+    v.x = range(v.x, -mx, mx); v.y = range(v.y, -my, my);
+    w.style.width = W + 'px'; w.style.height = H + 'px';
+    w.style.transform = `translate(${v.x}px,${v.y}px)`;
     if (Edit.tool) Edit.draw();
   },
   add(step) { Edit.now().s.push(step); Edit.done.push({ page: Edit.page }); Edit.pick(null); Edit.show(); },
@@ -62,6 +69,10 @@ const Edit = {
     if ('c' in u) Edit.now().c = u.c; else Edit.now().s.pop();
     Edit.show();
   },
+
+  /** A frame or a bar that was set but not applied counts when the person goes on to something else. */
+  settle() { if (Edit.touched) Edit.apply(); else if (Edit.tool) Edit.pick(null); },
+  turnTo(page) { Edit.settle(); Edit.page = page; Edit.view = { s: 1, x: 0, y: 0 }; Edit.show(); },
 
   pick(t) {
     Edit.tool = t;
@@ -110,8 +121,26 @@ const Edit = {
     Edit.draw(); Edit.tools();
   },
 
+  fingers: new Map(), two: null,
+  /** Two fingers magnify the page; one moves it when no tool is using the finger. */
+  pinch(e) {
+    const st = $('#stage').getBoundingClientRect(), [a, b] = [...Edit.fingers.values()];
+    const m = { x: (a.x + b.x) / 2 - st.left - st.width / 2, y: (a.y + b.y) / 2 - st.top - st.height / 2 }, d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (!Edit.two) { Edit.two = { m, d, v: { ...Edit.view } }; return; }
+    const { m: m0, d: d0, v } = Edit.two, s = range(v.s * d / d0, 1, 8), k = s / v.s;
+    Edit.view = { s, x: m.x - (m0.x - v.x) * k, y: m.y - (m0.y - v.y) * k };
+    Edit.fit();
+  },
   down(e) {
-    if (!Edit.d || !Edit.tool || Edit.tool === 'tint' || !e.target.closest('#stage')) return;
+    if (!Edit.d || !e.target.closest('#stage')) return;
+    Edit.fingers.set(e.pointerId, spot(e));
+    if (Edit.fingers.size === 2) {
+      if (Edit.grab) { Edit.box = Edit.tool === 'hide' ? Edit.grab.from.slice(0, -1) : Edit.grab.from; Edit.grab = null; Edit.draw(); if ($('#lens')) $('#lens').hidden = true; }
+      Edit.two = null;
+      return Edit.pinch(e);
+    }
+    if (Edit.fingers.size > 1) return;
+    if (!Edit.tool || Edit.tool === 'tint') { Edit.pan = { p: spot(e), v: { ...Edit.view } }; return; }
     const r = $('#over').getBoundingClientRect(), p = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
     let g = e.target.dataset.g;
     if (Edit.tool === 'hide') { g = 'new'; Edit.box.push([range(p.x, 0, 1), range(p.y, 0, 1), 0, 0]); }
@@ -121,6 +150,9 @@ const Edit = {
     $('#stage').setPointerCapture(e.pointerId);
   },
   drag(e) {
+    if (Edit.fingers.has(e.pointerId)) Edit.fingers.set(e.pointerId, spot(e));
+    if (Edit.fingers.size === 2) return Edit.pinch(e);
+    if (Edit.pan && Edit.view.s > 1) { Edit.view.x = Edit.pan.v.x + e.clientX - Edit.pan.p.x; Edit.view.y = Edit.pan.v.y + e.clientY - Edit.pan.p.y; return Edit.fit(); }
     const m = Edit.grab;
     if (!m) return;
     const x = (e.clientX - m.r.left) / m.r.width, y = (e.clientY - m.r.top) / m.r.height, dx = x - m.p.x, dy = y - m.p.y, f = m.from;
@@ -157,7 +189,9 @@ const Edit = {
     l.hidden = false;
     l.style.cssText = `left:${x < .5 ? r.width - 96 : 0}px;top:0;background-image:url("${$('#stage img').src}");background-size:${r.width * k}px ${r.height * k}px;background-position:${48 - x * r.width * k}px ${48 - y * r.height * k}px`;
   },
-  up() {
+  up(e) {
+    Edit.fingers.delete(e.pointerId);
+    Edit.two = Edit.pan = null;
     if (!Edit.grab) return;
     Edit.grab = null;
     Edit.touched = true;
@@ -181,8 +215,7 @@ const Edit = {
     Phone.editStop(); Scene.close();
   },
   save() {
-    if (Edit.touched) Edit.apply(); // a frame that was set but not applied yet
-    else if (Edit.tool) Edit.pick(null);
+    Edit.settle();
     const pdf = Edit.d.mime === 'application/pdf';
     if (pdf && !Edit.told) {
       Edit.told = true;
@@ -195,8 +228,8 @@ const Edit = {
 };
 document.addEventListener('pointerdown', e => Edit.down(e));
 document.addEventListener('pointermove', e => Edit.drag(e));
-document.addEventListener('pointerup', () => Edit.up());
-document.addEventListener('pointercancel', () => Edit.up());
+document.addEventListener('pointerup', e => Edit.up(e));
+document.addEventListener('pointercancel', e => Edit.up(e));
 
 // Values: a label and what to paste.
 
@@ -265,7 +298,8 @@ const Values = {
     }
     Values.sure = false;
     Scene.close();
+    refresh();
   },
   /** Away from the app: what was typed is kept, in case it locks. */
-  keep() { if (Values.d && JSON.stringify(Values.read()) !== Values.was) { Values.write(); Values.was = JSON.stringify(Values.read()); } },
+  keep() { if (Values.d && JSON.stringify(Values.read()) !== Values.was) { Values.write(); Values.was = JSON.stringify(Values.read()); Values.kept = true; } },
 };

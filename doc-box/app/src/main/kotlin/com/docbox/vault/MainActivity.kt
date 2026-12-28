@@ -293,7 +293,7 @@ class MainActivity : Activity() {
         /** Only for a box that cannot be opened, so that a backup can be read into a new one. */
         @JavascriptInterface fun startOver() = runOnUiThread {
             Session.ask(this@MainActivity) { ok ->
-                if (ok) try { Vault.startOver(this@MainActivity); Session.unlock(); tell("show", true) }
+                if (ok) try { Vault.startOver(this@MainActivity); Session.unlock(); tell("show", true); restorePick() }
                 catch (e: Exception) { tell("say", "새 보관함을 만들지 못했어요.") }
             }
         }
@@ -508,7 +508,7 @@ class MainActivity : Activity() {
         override fun onPageFinished(v: WebView, url: String) {
             ready = true
             tell("show", Session.open)
-            waiting.forEach { tell("say", it) }
+            if (waiting.isNotEmpty()) tell("say", waiting.distinct().joinToString(" "))
             waiting.clear()
         }
 

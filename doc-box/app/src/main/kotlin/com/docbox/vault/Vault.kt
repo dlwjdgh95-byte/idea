@@ -35,6 +35,8 @@ data class Doc(
     val blob: String = id,
     /** What this was before the first edit. Kept, so that every edit can be taken back. */
     val orig: Blob? = null,
+    /** Found again after the list was damaged, so its name is not known. */
+    val lost: Boolean = false,
 ) {
     val now get() = Blob(blob, mime, ext, size, pages, w, h, thumb)
     fun with(b: Blob) = copy(blob = b.name, mime = b.mime, ext = b.ext, size = b.size, pages = b.pages, w = b.w, h = b.h, thumb = b.thumb)
@@ -101,12 +103,16 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
                 if (l.thumb != null && !File(files, f.name + ".t").exists()) writeFile(f.name + ".t", l.thumb.inputStream())
                 Doc(
                     f.name, _topics[0].id, "", l.mime, l.ext, l.bytes.size.toLong(), l.pages, l.w, l.h, l.thumb != null,
-                    added = f.lastModified()
+                    added = f.lastModified(), lost = true
                 )
             }.getOrNull()
         }.mapIndexed { i, d -> d.copy(name = "되찾은 서류 ${i + 1}") }
         if (list.baseFile.exists()) list.baseFile.copyTo(File(dir, "list.bad"), overwrite = true)
-        write(_topics, found + _docs.filter { d -> d.now.names.all { File(files, it).exists() } })
+        // The older list may point to an edit that a newer one replaced. The original is still there then.
+        val old = _docs.mapNotNull { d ->
+            if (here(d.now)) d else d.orig?.takeIf(::here)?.let { d.with(it).copy(orig = null) }
+        }
+        write(_topics, found + old)
     }
 
     private fun AtomicFile.put(b: ByteArray) {
@@ -150,8 +156,9 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
     fun thumb(id: String): ByteArray? =
         doc(id)?.takeIf { it.thumb }?.let { d -> blob(d.blob + ".t").use { it.readBytes() } }
 
-    private fun writeFile(id: String, from: InputStream) {
-        val f = File(files, id)
+    private fun here(b: Blob) = b.names.all { File(files, it).exists() }
+
+    private fun writeFile(id: String, from: InputStream, f: File = File(files, id)) {
         try {
             f.outputStream().buffered().use { o ->
                 val s = Seal.Out(key, id, o)
@@ -214,7 +221,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
 
     fun edit(id: String, name: String, topic: String, memo: List<Pair<String, String>>) {
         require(topics.any { it.id == topic })
-        change(listOf(id)) { it.copy(name = name.trim().take(80).ifEmpty { it.name }, topic = topic, memo = memo) }
+        change(listOf(id)) { it.copy(name = name.trim().take(80).ifEmpty { it.name }, topic = topic, memo = memo, lost = false) }
     }
 
     fun pin(id: String, on: Boolean) = synchronized(this) {
@@ -277,31 +284,41 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
     /**
      * Adds what a backup holds. Nothing already here is changed: a document with the same id is
      * skipped, and a topic with the same name is reused. The list is saved only after every file is in.
+     * A document found again without its name gives its place to the one in the backup.
      */
     fun merge(list: JSONObject, read: (want: Set<String>, put: (String, InputStream) -> Unit) -> Unit): Int {
         val theirTopics = list.getJSONArray("topics").objects().map(::topicOf)
-        val have = synchronized(this) { _docs.map { it.id }.toSet() }
-        val theirs = list.getJSONArray("docs").objects().map(::docOf)
+        val sent = list.getJSONArray("docs").objects().map(::docOf)
+        val known = sent.flatMap { d -> d.blobs.map { it.name } }.toSet()
+        val mine = synchronized(this) { _docs }
+        val nameless = mine.filter { it.lost && it.blob in known && it.stage == "" }.map { it.id }.toSet()
+        val stay = mine.filter { it.id !in nameless }
+        val have = stay.map { it.id }.toSet()
+        val theirs = sent
             .filter { d -> ID.matches(d.id) && d.blobs.all { ID.matches(it.name) } && d.id !in have }.distinctBy { it.id }
         val want = theirs.flatMap { d -> d.blobs.flatMap { it.names } }.toSet()
-        if (want.any { File(files, it).exists() }) throw IOException("a file of that name is already here")
+        // A file on the disk that nothing here uses is damaged or left over, and gives way.
+        if (stay.any { d -> d.blobs.any { b -> b.names.any { it in want } } }) throw IOException("a file of that name is in use")
+        fun coming(name: String) = File(files, "$name.in")
         // A document that was deleted here but is in the backup comes back.
-        val all = list.getJSONArray("docs").objects().map { it.getString("id") }.toSet()
+        val all = sent.map { it.id }.toSet()
         val back = bin.map { it.id }.filter { it in all }
         val got = HashSet<String>()
         try {
-            read(want) { name, s -> if (name in want && got.add(name)) writeFile(name, s) }
+            read(want) { name, s -> if (name in want && got.add(name)) writeFile(name, s, coming(name)) }
             if (got != want) throw IOException("backup lacks ${want.size - got.size} files")
+            got.forEach { if (!coming(it).renameTo(File(files, it))) throw IOException("cannot move $it") }
             synchronized(this) {
                 val topics = _topics.toMutableList()
                 val map = theirTopics.associate { t ->
                     val mine = topics.find { it.name == t.name } ?: t.copy(id = newId()).also { topics += it }
                     t.id to mine.id
                 }
-                save(topics, theirs.map { it.copy(topic = map[it.topic] ?: topics[0].id, stage = "", binned = 0) } + _docs)
+                save(topics, theirs.map { it.copy(topic = map[it.topic] ?: topics[0].id, stage = "", binned = 0) } + _docs.filter { it.id !in nameless || theirs.none { t -> t.blobs.any { b -> b.name == it.blob } } })
             }
         } catch (e: Throwable) {
-            got.forEach { File(files, it).delete() }
+            got.forEach { coming(it).delete() }
+            runCatching { sweep() }
             throw e
         }
         if (back.isNotEmpty()) unbin(back)
@@ -333,7 +350,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             .put("id", d.id).put("t", d.topic).put("n", d.name).put("mime", d.mime).put("f", d.ext).put("size", d.size)
             .put("pages", d.pages).put("w", d.w).put("h", d.h).put("thumb", d.thumb).put("pin", d.pin)
             .put("added", d.added).put("stage", d.stage).put("rank", d.rank).put("binned", d.binned).put("k", d.blob)
-            .apply { d.orig?.let { put("o", json(it)) } }
+            .apply { d.orig?.let { put("o", json(it)) }; if (d.lost) put("lost", true) }
             .put("m", JSONArray(d.memo.map { JSONArray(listOf(it.first, it.second)) }))
 
         fun docOf(o: JSONObject) = Doc(
@@ -341,7 +358,8 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             o.getString("f").filter { it.isLetterOrDigit() }.ifEmpty { "bin" }, o.getLong("size"),
             o.getInt("pages"), maxOf(1, o.getInt("w")), maxOf(1, o.getInt("h")), o.getBoolean("thumb"),
             memoOf(o.optJSONArray("m")), o.optBoolean("pin"), o.optLong("added"), o.optString("stage"),
-            o.optInt("rank"), o.optLong("binned"), o.optString("k").ifEmpty { o.getString("id") }, o.optJSONObject("o")?.let(::blobOf)
+            o.optInt("rank"), o.optLong("binned"), o.optString("k").ifEmpty { o.getString("id") }, o.optJSONObject("o")?.let(::blobOf),
+            o.optBoolean("lost")
         )
 
         private fun json(b: Blob): JSONObject = JSONObject()

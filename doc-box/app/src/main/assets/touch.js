@@ -21,10 +21,12 @@ const Hold = {
   el: null, timer: 0, from: null, held: false, drag: null,
 
   start(e) {
-    if (Hold.held || e.touches.length > 1) return Hold.cancel();
+    if (Hold.held) return; // another finger touching while one is carrying changes nothing
+    if (e.touches.length > 1) return Hold.cancel();
     const el = e.target.closest('[data-hold]');
     if (!el) return;
     Hold.el = el;
+    Hold.finger = e.touches[0].identifier;
     Hold.from = spot(e.touches[0]);
     el.classList.add('press');
     Hold.timer = setTimeout(() => {
@@ -37,7 +39,9 @@ const Hold = {
 
   move(e) {
     if (!Hold.el) return;
-    const p = spot(e.touches[0]), far = Math.hypot(p.x - Hold.from.x, p.y - Hold.from.y);
+    const t = [...e.touches].find(x => x.identifier === Hold.finger);
+    if (!t) return;
+    const p = spot(t), far = Math.hypot(p.x - Hold.from.x, p.y - Hold.from.y);
     if (!Hold.held) { if (far > 10) Hold.cancel(); return; }
     e.preventDefault();
     if (!Hold.drag && far > 10 && Hold.el.closest('[data-sort]')) { closeMenu(); Drag.begin(Hold.el, Hold.from); Hold.drag = Drag; }
@@ -45,6 +49,7 @@ const Hold = {
   },
 
   end(e) {
+    if (!Hold.el || ![...e.changedTouches].some(x => x.identifier === Hold.finger)) return;
     if (Hold.held && e.cancelable) e.preventDefault(); // no click after a hold
     if (Hold.drag) Drag.drop(e.type === 'touchcancel');
     Hold.cancel();
@@ -102,6 +107,14 @@ const Drag = {
       const to = i > Drag.from && i <= best ? i - 1 : i < Drag.from && i >= best ? i + 1 : i;
       x.style.transform = to === i ? '' : `translate(${Drag.rects[to].left - Drag.rects[i].left}px,${Drag.rects[to].top - Drag.rects[i].top}px)`;
     });
+  },
+
+  /** The screen is drawn anew under the finger: everything stays where it was. */
+  stop() {
+    if (!Drag.el) return;
+    cancelAnimationFrame(Drag.frame);
+    Drag.el = null;
+    Hold.cancel();
   },
 
   drop(cancelled) {
@@ -166,7 +179,7 @@ const Zoom = {
   },
   start(e) {
     const z = e.target.closest?.('.z');
-    if (!z) return;
+    if (!z || Hold.held) return;
     const t = e.touches, o = Zoom.get(z);
     Zoom.z = z;
     if (t.length === 2) {

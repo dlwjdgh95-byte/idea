@@ -151,6 +151,7 @@ function list() {
 let drawn = '';
 const places = new Map(); // how far each screen was scrolled
 function draw() {
+  Drag.stop();
   const L = $('#left'), R = $('#right');
   let d = cur && get(cur);
   if (!d) cur = null;
@@ -236,13 +237,13 @@ function lockScreen(text, button = `<button class="btn" data-a="unlock">${ic('fi
 
 // The menu that a long press opens
 
-const mi = (a, i, l, more = '') => `<button data-a="${a}" ${more}>${ic(i)}<span>${l}</span></button>`;
+const mi = (a, i, l, more = '') => `<button role="menuitem" data-a="${a}" ${more}>${ic(i)}<span>${l}</span></button>`;
 /** The same as carrying it with a finger, for whom that is hard. */
-const steps = (what, id) => `<div class="mstep"><span>순서</span>${[['first', '맨 앞'], ['up', '앞으로'], ['down', '뒤로']].map(([w, l]) => `<button data-a="step" data-w="${w}" data-s="${what}" data-id="${id}">${l}</button>`).join('')}</div>`;
+const steps = (what, id) => `<div class="mstep"><span>순서</span>${[['first', '맨 앞'], ['up', '앞으로'], ['down', '뒤로']].map(([w, l]) => `<button role="menuitem" data-a="step" data-w="${w}" data-s="${what}" data-id="${id}">${l}</button>`).join('')}</div>`;
 function docMenu(d) {
   const id = `data-id="${d.id}"`, home = !topic && !query;
   return `<div class="mtop">${ACTS.map(([a, l]) => mi(a, a, l, id)).join('')}</div>`
-    + d.m.slice(0, 5).map(([k, v], i) => `<button class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '값')}<small>${esc(v)}</small></span></button>`).join('')
+    + d.m.slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '값')}<small>${esc(v)}</small></span></button>`).join('')
     + mi('values', 'key', d.m.length ? '값 고치기' : '값 적어 두기', id)
     + (d.pages ? mi('editor', 'crop', '돌리기, 자르기', id) : '')
     + (d.o ? mi('revert', 'undo', '원본으로 되돌리기', id) : '')
@@ -274,15 +275,20 @@ function openMenu(html, el) {
   const y = below ? r.bottom + 8 : above ? r.top - 8 - h : H - h - 8;
   m.style.left = Math.max(8, Math.min(W - w - 8, x)) + 'px';
   m.style.top = Math.max(8, y) + 'px';
+  back0 = keyOf(el.matches('button') ? el : el.querySelector('[data-a]'));
+  $('#app').inert = true;
   m.tabIndex = -1;
   m.focus({ preventScroll: true });
   m.style.transformOrigin = `${small ? '100%' : '50%'} ${below ? '0' : '100%'}`;
 }
+let back0 = '';
 function closeMenu() {
   const m = $('#menu');
   if (m.hidden) return;
   delete m.dataset.open;
   $('#mveil').hidden = m.hidden = true;
+  $('#app').inert = false;
+  if (back0) $('#app').querySelector(back0)?.focus({ preventScroll: true });
   document.querySelectorAll('.held').forEach(x => x.classList.remove('held'));
 }
 Hold.menu = el => {
@@ -478,13 +484,14 @@ const DO = {
   editor: (b, d) => Edit.open(d),
   neweditor: b => { const d = taken.find(x => x.id === b.dataset.b); kept = { name: $('#fn')?.value, t: form.t }; shut(); Edit.open(d); },
   eclose: () => Edit.leave(), eundo: () => Edit.undo(), esave: () => Edit.save(), eapply: () => Edit.apply(),
-  etool: b => { const t = b.dataset.t; if (t === 'turn') { if (Edit.tool) Edit.pick(null); Edit.add(['turn']); } else Edit.pick(Edit.tool === t ? null : t); },
+  etool: b => { const t = b.dataset.t, same = Edit.tool === t; Edit.settle(); if (t === 'turn') Edit.add(['turn']); else if (!same) Edit.pick(t); },
   eratio: b => Edit.shape(+b.dataset.r),
   etint: b => { const p = Edit.now(); if (p.c === b.dataset.c) return; Edit.done.push({ page: Edit.page, c: p.c }); p.c = b.dataset.c; Edit.show(); },
-  eprev: () => { if (Edit.page) { Edit.pick(null); Edit.page--; Edit.show(); } },
-  enext: () => { if (Edit.page < Edit.d.pages - 1) { Edit.pick(null); Edit.page++; Edit.show(); } },
-  erevert: () => { const id = Edit.d.id; Phone.editStop(); Scene.close(); DO.revert(null, { id }); },
-  revert: (b, d) => { Phone.revert(d.id); go(0, refresh); toast('원본으로 되돌렸어요.'); },
+  eprev: () => { if (Edit.page) Edit.turnTo(Edit.page - 1); },
+  enext: () => { if (Edit.page < Edit.d.pages - 1) Edit.turnTo(Edit.page + 1); },
+  erevert: () => DO.revert(null, Edit.d),
+  revert: (b, d) => sheet(`<h2>원본으로 되돌릴까요?</h2><p class="s">지금까지 고친 것은 사라져요.</p><button class="btn w" data-a="revertgo" data-b="${d.id}">되돌리기</button>`),
+  revertgo: b => { shut(); Phone.revert(b.dataset.b); if (Scene.open()) { Phone.editStop(); Scene.close(); } go(0, refresh); toast('원본으로 되돌렸어요.'); },
   sel: () => { sel = sel ? null : new Set(); draw(); },
   all: () => { const a = inTopic(topic); sel = sel.size === a.length ? new Set() : new Set(a.map(d => d.id)); draw(); },
   tick: (b, d) => { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); draw(); },
@@ -498,7 +505,6 @@ const DO = {
     const { s, w, id } = b.dataset, a = (s === 'topics' ? topics : s === 'pins' ? pinned() : inTopic(topic)).map(x => x.id), i = a.indexOf(id);
     const to = w === 'first' ? 0 : range(i + (w === 'up' ? -1 : 1), 0, a.length - 1);
     if (to !== i) { a.splice(to, 0, a.splice(i, 1)[0]); go(0, () => Hold.sorted(s, a)); }
-    return true;
   },
   openwith: (b, d) => Phone.openWith(d.id),
   startover: () => sheet('<h2>새 보관함에 되살릴까요?</h2><p class="s">열리지 않는 보관함은 지우지 않고 옆에 옮겨 둬요. 백업 파일과 그 비밀번호가 있어야 해요.</p><button class="btn w" data-a="startgo">되살리기</button>'),
@@ -561,7 +567,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]');
   if (e.target.id === 'mveil') return closeMenu();
   if (b && DO[b.dataset.a]) {
-    if (b.closest('#menu')) closeMenu();
+    if (b.closest('#menu') && b.dataset.a !== 'step') closeMenu(); // several steps in a row
     DO[b.dataset.a](b, b.dataset.id && get(b.dataset.id), e);
   } else if (e.target.id === 'veil') dismiss();
 });
@@ -603,9 +609,11 @@ const App = {
       document.body.style.visibility = '';
       // Coming back within a minute keeps the screen, and a half-filled form, as it was.
       if (!data) lockScreen(); else if ($('#app').hidden) load();
+      if (data && Values.d && Values.kept) toast('적던 값을 저장해 두었어요.');
+      Values.kept = false;
     }
     if (what === 'busy') $('#busy').hidden = !data;
-    if ($('#app').hidden) { if (what === 'say') { saying = data; if ($('#lock').querySelector('[data-a=startover]')) toast(data); } return; }
+    if ($('#app').hidden) { if (what === 'say') { saying = saying ? `${saying} ${data}` : data; if ($('#lock').querySelector('[data-a=startover]')) toast(data); } return; }
     if (what === 'say') toast(data);
     if (what === 'taken') load();
     if (what === 'fresh') refresh();

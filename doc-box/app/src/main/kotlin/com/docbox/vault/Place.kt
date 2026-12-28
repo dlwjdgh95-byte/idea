@@ -8,8 +8,20 @@ object Place {
     fun blank(raw: ByteArray): ByteArray {
         val out = raw.copyOf()
         runCatching { exif(out) }
+        runCatching { png(out) }
         runCatching { xmp(out) }
         return out
+    }
+
+    /** PNG has the same block in a piece of its own, with a checksum after it. */
+    private fun png(b: ByteArray) {
+        if (find(b, "PNG", 0) != 1) return
+        val i = find(b, "eXIf", 0)
+        if (i < 0) return
+        val n = java.nio.ByteBuffer.wrap(b).getInt(i - 4)
+        tiff(b, i + 4)
+        val sum = java.util.zip.CRC32().apply { update(b, i, n + 4) }.value
+        java.nio.ByteBuffer.wrap(b).putInt(i + 4 + n, sum.toInt())
     }
 
     /** JPG, HEIC and many WebP files hold "Exif", two zeros, then a TIFF block. */
