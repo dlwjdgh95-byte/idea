@@ -273,6 +273,26 @@ class VaultTest {
         assertEquals(0, Backup.read(x, "password", ByteArrayInputStream(file)))
     }
 
+    @Test fun `a rescued document that was renamed or deleted does not stop a backup`() {
+        for (how in listOf("bin", "rename", "rename and bin", "bin first")) {
+            dir = tmp.newFolder(how); v = Vault(dir, PlainWrap)
+            val a = put("등본.png", png(), topic = 1)
+            put("여권.png", png(), topic = 1)
+            turned(a.id)
+            val file = backup("password")
+            damage("list", "list.before")
+            val x = Vault(dir, PlainWrap)
+            val one = x.docs.first { it.blob == if (how == "bin first") a.id else v.doc(a.id)!!.blob }
+            if (how.startsWith("rename")) x.edit(one.id, "내가 붙인 이름", one.topic, emptyList())
+            if ("bin" in how) x.bin(listOf(one.id))
+            Backup.read(x, "password", ByteArrayInputStream(file))
+            val names = x.docs.map { it.name }.toSet()
+            assertTrue("$how $names", "여권" in names && (if (how == "rename") "내가 붙인 이름" else "등본") in names)
+            assertEquals(how, 0, x.bin.size)
+            (x.docs + x.bin).forEach { d -> d.blobs.forEach { b -> assertTrue(File(dir, "files/${b.name}").exists()) } }
+        }
+    }
+
     // Names and places
 
     @Test fun `a png loses its place too, and stays whole`() {

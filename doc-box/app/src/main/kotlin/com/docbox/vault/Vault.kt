@@ -291,18 +291,20 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         val sent = list.getJSONArray("docs").objects().map(::docOf)
         val known = sent.flatMap { d -> d.blobs.map { it.name } }.toSet()
         val mine = synchronized(this) { _docs }
-        val nameless = mine.filter { it.lost && it.blob in known && it.stage == "" }.map { it.id }.toSet()
+        val all = sent.map { it.id }.toSet()
+        // What was rescued without its name gives way to the document it came from. So does one that was then deleted.
+        val nameless = mine.filter { it.blob in known && (it.lost && it.stage != "new" || it.stage == "bin" && it.id !in all) }.map { it.id }.toSet()
         val stay = mine.filter { it.id !in nameless }
         val have = stay.map { it.id }.toSet()
+        // One that was given a name here stays as it is, and the document it came from is left out.
+        val used = stay.flatMap { d -> d.blobs.flatMap { it.names } }.toSet()
         val theirs = sent
-            .filter { d -> ID.matches(d.id) && d.blobs.all { ID.matches(it.name) } && d.id !in have }.distinctBy { it.id }
+            .filter { d -> ID.matches(d.id) && d.blobs.all { ID.matches(it.name) && it.names.none(used::contains) } && d.id !in have }.distinctBy { it.id }
         val want = theirs.flatMap { d -> d.blobs.flatMap { it.names } }.toSet()
         // A file on the disk that nothing here uses is damaged or left over, and gives way.
-        if (stay.any { d -> d.blobs.any { b -> b.names.any { it in want } } }) throw IOException("a file of that name is in use")
         fun coming(name: String) = File(files, "$name.in")
         // A document that was deleted here but is in the backup comes back.
-        val all = sent.map { it.id }.toSet()
-        val back = bin.map { it.id }.filter { it in all }
+        val back = bin.map { it.id }.filter { it in all && it !in nameless }
         val got = HashSet<String>()
         try {
             read(want) { name, s -> if (name in want && got.add(name)) writeFile(name, s, coming(name)) }

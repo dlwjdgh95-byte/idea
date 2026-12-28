@@ -152,6 +152,7 @@ let drawn = '';
 const places = new Map(); // how far each screen was scrolled
 function draw() {
   Drag.stop();
+  Hold.cancel();
   const L = $('#left'), R = $('#right');
   let d = cur && get(cur);
   if (!d) cur = null;
@@ -581,6 +582,9 @@ document.addEventListener('keydown', e => {
   const b = document.querySelector('#sheet .btn.w');
   if (b && $('#sheet').contains(e.target)) b.click(); else e.target.blur();
 });
+// The blue frame shows where the keys are, so a finger does not leave one behind.
+document.addEventListener('keydown', e => { if (/^(Tab|Arrow|Enter| )/.test(e.key) && !e.target.closest('input,textarea')) document.documentElement.classList.add('keys'); }, true);
+document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keys'), true);
 document.addEventListener('scroll', e => {
   if (!e.target.classList?.contains('pages')) return;
   const c = e.target.parentNode.querySelector('.count');

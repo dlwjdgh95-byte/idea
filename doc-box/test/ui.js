@@ -131,6 +131,14 @@ const is = (what, got, want) => {
     await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchMove', [200, 600]); await p.evaluate(() => refresh());
     is('a screen drawn anew ends the carrying', await p.evaluate(() => [!!Drag.el, !!Hold.el]), [false, false]); await touch(p, 'touchEnd');
   }
+  {
+    const frame = () => p.evaluate(() => [document.activeElement.dataset.id, getComputedStyle(document.activeElement).outlineStyle]);
+    await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await p.touchscreen.tap(8, 930); await p.waitForTimeout(80);
+    is('a menu closed by a finger leaves no blue frame', await frame(), ['t1', 'none']);
+    await p.keyboard.press('Shift'); await p.keyboard.press('Tab'); is('the Tab key shows the frame', (await frame())[1], 'solid');
+    await hold(p, '.holder[data-id=t1]'); await p.evaluate(() => refresh()); await touch(p, 'touchEnd'); await p.evaluate(() => closeMenu());
+    await hold(p, '.holder[data-id=t1]'); is('a screen drawn anew under a finger does not eat the next hold', await p.isVisible('#menu'), true); await touch(p, 'touchEnd'); await p.evaluate(() => closeMenu());
+  }
   await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await p.click('#menu [data-w=down]'); await p.click('#menu [data-w=down]');
   is('several steps from one menu', [(await order()).indexOf('신분증') > 1, await p.isVisible('#menu')], [true, true]); await back(p);
   is('focus goes back to where the menu came from', await p.evaluate(() => [document.activeElement.dataset.t, document.querySelector('#app').inert]), ['t1', false]);

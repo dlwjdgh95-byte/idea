@@ -6,7 +6,8 @@ input,textarea{user-select:text;-webkit-user-select:text}
 button,input,textarea{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 button:disabled{opacity:.35}
-:focus-visible{outline:3px solid #2b7de0;outline-offset:2px}
+input:focus-visible,textarea:focus-visible,.keys :focus-visible{outline:3px solid #2b7de0;outline-offset:2px}
+html:not(.keys) :is(button,[tabindex]):focus-visible{outline:0}
 h1:focus,h2:focus,#menu:focus{outline:0}
 h1,h2,h3,p{margin:0}
 img{-webkit-user-drag:none}

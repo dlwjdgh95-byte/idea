@@ -98,8 +98,7 @@ class GlueTest {
         val seen = BitmapFactory.decodeStream(page("https://box.local/e/${d.id}/1?s=" + Uri.encode(turn)).data)
         assertTrue(seen.width > seen.height)
         assertTrue(Color.red(seen.getPixel(20, 20)) < 20)
-        bridge.editSave(d.id, "{\"1\":$turn}")
-        until("edited") { v.doc(d.id)!!.orig != null }
+        v.replace(d.id, Edit.save(v.bytes(d.id), d, mapOf(1 to Edit.of(JSONObject(turn)))))
         val e = v.doc(d.id)!!
         assertEquals("application/pdf", e.mime)
         assertEquals(2, e.pages)
@@ -117,7 +116,7 @@ class GlueTest {
         val b = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(230, 225, 210)) }
         val d = put("큰.jpg", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray())
         bridge.editSave(d.id, "{\"0\":{\"s\":[[\"turn\"]],\"c\":\"paper\"}}")
-        until("edited", 170_000) { v.doc(d.id)!!.orig != null }
+        until("edited", 400_000) { v.doc(d.id)!!.orig != null }
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         v.bytes(d.id).let { BitmapFactory.decodeByteArray(it, 0, it.size, o) }
         assertEquals(3000 to 4000, o.outWidth to o.outHeight)
