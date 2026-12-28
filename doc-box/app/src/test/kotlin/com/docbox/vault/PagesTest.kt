@@ -191,12 +191,19 @@ class PagesTest {
     @Test fun `a new photo changes only where there is writing, and none of it is cut off`() {
         val photo = shot(Color.rgb(110, 80, 50), 130f, 120f, 760f, 160f, 740f, 1060f, 100f, 1010f)
         val page = "가족관계증명서 홍길동 1990년 5월 14일 서울특별시"
-        val good = Corners.safe(photo) { page }
-        assertTrue(good.edit.json().contains("flat")); assertEquals(page, good.text)
         assertTrue(Corners.safe(photo) { "SALE" }.edit.empty)
-        // The whole photo holds more than what would be left of it.
-        val two = Corners.safe(photo) { b -> if (b.width == photo.width && b.height == photo.height) page + page else page }
-        assertFalse(two.edit.json().contains("flat")); assertNull(two.text)
+        // [read] tells the photo, what is outside of the sheet, and the sheet itself apart.
+        fun reads(outside: String, white: String) = { b: Bitmap ->
+            if (b.width != photo.width || b.height != photo.height) page
+            else if (Color.red(b.getPixel(430, 640)) == 136 && Color.red(b.getPixel(500, 700)) == 136) outside
+            else if (b.sameAs(photo)) page else white
+        }
+        val good = Corners.safe(photo, reads("", page))
+        assertTrue(good.edit.json().contains("flat")); assertEquals(page, good.text)
+        // A second page beside it: nothing is cut off, however well the first one reads.
+        assertFalse(Corners.safe(photo, reads("왼쪽 면에 적힌 글", page)).edit.json().contains("flat"))
+        // And nothing at all where the letters would fade.
+        assertTrue(Corners.safe(photo, reads("왼쪽 면에 적힌 글", "흐림")).edit.empty)
     }
 
     @Test fun `paper gets flat and white, a drawn picture and a portrait stay`() {

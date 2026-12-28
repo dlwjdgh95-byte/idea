@@ -78,7 +78,7 @@ const Edit = {
     Edit.tool = t;
     Edit.touched = false;
     Edit.ratio = 0;
-    Edit.box = t === 'crop' ? [.06, .06, .88, .88] : t === 'flat' ? Edit.corners() : t === 'hide' ? [] : null;
+    Edit.box = t === 'crop' ? [0, 0, 1, 1] : t === 'flat' ? Edit.corners() : t === 'hide' ? [] : null;
     $('#over').innerHTML = '';
     // Laid flat before: its corners come back to be corrected. A black bar would then sit elsewhere, so with one this is a new step.
     if (t === 'flat' && i >= 0 && !p.s.slice(i).some(x => x[0] === 'hide')) {
@@ -96,7 +96,7 @@ const Edit = {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
     $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.tool;
     $('[data-a=esave]').disabled = !Edit.changed() && !Edit.touched;
-    const t = Edit.tool, go = `<button class="ib yes" data-a="eapply" aria-label="적용" ${t === 'hide' && !Edit.box.length ? 'disabled' : ''}>${ic('check')}</button>`;
+    const t = Edit.tool, go = `<button class="ib yes" data-a="eapply" aria-label="적용" ${t === 'hide' && !Edit.box.length || t === 'crop' && !Edit.touched ? 'disabled' : ''}>${ic('check')}</button>`;
     $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로</button>' : '')
       : t === 'tint' ? `<div class="tags">${TINTS.map(([c, l]) => `<button class="tag" data-a="etint" data-c="${c}" aria-pressed="${Edit.now().c === c}">${l}</button>`).join('')}</div>`
         : t === 'crop' ? `<div class="tags">${RATIOS.map(([l, r]) => `<button class="tag" data-a="eratio" data-r="${r}" aria-pressed="${Edit.ratio === r}">${l}</button>`).join('')}</div>${go}`
@@ -224,22 +224,11 @@ const Edit = {
   },
   leave() {
     if (Edit.tool) return Edit.pick(null);
-    if (Edit.changed() && !Edit.sure) {
-      Edit.sure = true; setTimeout(() => { Edit.sure = false; }, 3500);
-      return toast('한 번 더 누르면 버려요');
-    }
-    Edit.sure = false;
+    if (Edit.changed() && !twice(Edit, '한 번 더 누르면 버려요')) return;
     Phone.editStop(); Scene.close();
   },
   save() {
     Edit.settle();
-    const pdf = Edit.d.mime === 'application/pdf';
-    if (pdf && !Edit.told) {
-      Edit.told = true;
-      return sheet(`<h2>PDF 저장</h2><p class="s">고친 쪽은 그림이 돼요. 원본은 남아요.</p><button class="btn w" data-a="esave">저장</button>`);
-    }
-    Edit.told = false;
-    shut();
     Phone.editSave(Edit.d.id, JSON.stringify(Edit.pages));
   },
 };
@@ -275,7 +264,7 @@ function expiry(d) {
   const m = d.m.find(([k, v]) => /만료|유효|expir/i.test(k) && dateOf(v));
   if (!m) return null;
   const [y, mo, da] = dateOf(m[1]), left = Math.ceil((new Date(y, mo - 1, da) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-  return { text: left < 0 ? '만료됨' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}.${mo}.${da} 만료`, soon: left <= 183 };
+  return { text: left < 0 ? '만료됨' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')} 만료`, soon: left <= 183 };
 }
 
 const Values = {
@@ -288,8 +277,9 @@ const Values = {
     d.m.forEach(([k, v]) => Values.row(k, v));
     Read.offer(d).forEach(([k, v, sure]) => Values.row(k, v, false, sure ? 'yes' : 'ask'));
     Values.was = JSON.stringify(Values.read());
-    Values.presets();
+    Values.presets(); Values.check();
   },
+  check() { const b = $('[data-a=vsave]'); if (b) b.disabled = JSON.stringify(Values.read()) === JSON.stringify(Values.d.m); },
   row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
     r.className = `vr ${read}`;
@@ -310,11 +300,7 @@ const Values = {
   write() { const d = Values.d; Phone.edit(d.id, d.n, d.t, JSON.stringify(Values.read())); },
   save() { Values.write(); Scene.close(); refresh(); toast('저장됨'); },
   leave() {
-    if (JSON.stringify(Values.read()) !== Values.was && !Values.sure) {
-      Values.sure = true; setTimeout(() => { Values.sure = false; }, 3500);
-      return toast('한 번 더 누르면 버려요');
-    }
-    Values.sure = false;
+    if (JSON.stringify(Values.read()) !== Values.was && !twice(Values, '한 번 더 누르면 버려요')) return;
     Scene.close();
     refresh();
   },

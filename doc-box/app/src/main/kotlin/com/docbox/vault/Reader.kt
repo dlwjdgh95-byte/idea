@@ -6,6 +6,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import java.util.concurrent.TimeUnit
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -17,6 +18,9 @@ object Reader {
     const val PAGES = 10
     private const val LONGEST = 2400
     const val MOST = 20_000
+
+    /** How long one picture may take, because putting in waits for it. */
+    var patience = 20L
 
     private val engine by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
 
@@ -37,7 +41,7 @@ object Reader {
     private fun turned(b: Bitmap, by: Float) = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(by) }, true)
 
     private fun see(b: Bitmap): List<Seen> =
-        Tasks.await(engine.process(InputImage.fromBitmap(b, 0))).textBlocks.flatMap { it.lines }.mapNotNull { l ->
+        Tasks.await(engine.process(InputImage.fromBitmap(b, 0)), patience, TimeUnit.SECONDS).textBlocks.flatMap { it.lines }.mapNotNull { l ->
             val c = l.cornerPoints ?: return@mapNotNull null
             val h = kotlin.math.hypot((c[3].x - c[0].x).toFloat(), (c[3].y - c[0].y).toFloat())
             Seen(l.text, c.sumOf { it.x } / 4f, c.sumOf { it.y } / 4f, h, l.angle)

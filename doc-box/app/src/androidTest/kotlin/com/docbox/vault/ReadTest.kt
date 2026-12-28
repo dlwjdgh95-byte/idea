@@ -8,6 +8,7 @@ import java.io.File
 /** Reads every picture in the app's files/ids and writes what it saw beside it, to measure the reader with. */
 class ReadTest {
     @Test fun readsThePictures() {
+        Reader.patience = 600
         val c = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = File(c.filesDir, "ids")
         assumeTrue(dir.exists())

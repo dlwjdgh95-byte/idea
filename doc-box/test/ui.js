@@ -176,8 +176,7 @@ const is = (what, got, want) => {
     is('and a bar is still where the finger was', await p.evaluate(() => { const b = document.querySelector('.bar0').getBoundingClientRect(); return Edit.box.length === 1 && b.width > 90 && b.width < 110; }), true); }
   for (let i = 0; i < 6; i++) await p.click('[data-a=eundo]').catch(() => {});
   await p.waitForTimeout(80); await p.evaluate(() => { Edit.pages = {}; Edit.done = []; Edit.page = 1; Edit.pick(null); Edit.show(); }); await p.waitForTimeout(80); await p.click('[data-t=turn]'); await p.waitForTimeout(100); await p.click('[data-a=esave]');
-  is('a pdf is told about first', (await p.textContent('#sheet h2')).includes('PDF'), true); await shot(p, 'edit-pdf');
-  await p.click('#sheet [data-a=esave]'); is('only that page', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[1].s, [['turn']]);
+  is('only that page', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[1].s, [['turn']]);
 
   };
   const names = async () => {
@@ -264,6 +263,16 @@ const is = (what, got, want) => {
   await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=sheets]'); await p.waitForTimeout(60); await shot(p, 'pages'); await carry(p, '.pg[data-id="0"]', '.pg[data-id="1"]'); await calls(p); await p.click('[data-a=pagesgo]');
   is('pages change places', (await calls(p))[0], ['pages', 'bound', '[1,0,2,3]']);
 
+  // Changing one's mind
+  await come(p, 3, { 0: { id: 'y1' }, 1: { id: 'y2' }, 2: { id: 'y3' } }); await p.click('[data-a=shotdrop] >> nth=1'); is('a photo chosen by mistake is left out', [await p.locator('.pg').count(), await p.locator('.out').count()], [2, 2]);
+  await p.click('#toast button'); is('and comes back to its place', await p.locator('.pg').evaluateAll(a => a.map(x => x.dataset.id)), ['y1', 'y2', 'y3']);
+  await p.click('[data-a=shotdrop] >> nth=2'); await p.click('.out input >> nth=0'); await read(p, 'y1', '운전면허증\n홍길동');
+  is('a name does not jump into the field one is in', [await p.inputValue('.out input >> nth=0'), await p.getAttribute('.out input >> nth=0', 'placeholder')], ['', '운전면허증']);
+  await back(p); is('leaving asks once more', await p.isVisible('#toast'), true); await p.click('.link'); is('and doing something else takes the question back', await p.isHidden('#toast'), true);
+  await back(p); is('so it asks again', await p.isVisible('#sheet h2'), true); await calls(p); await p.click('[data-a=put]'); await p.waitForTimeout(80);
+  is('what was left out is not put in', (await calls(p)).map(c => [c[0], JSON.stringify(c[1]).includes('y3')]), [['drop', true], ['put', false]]);
+  await p.evaluate(() => { S.docs = S.docs.filter(d => !/^y/.test(d.id)); refresh(); }); await home(p);
+
   // An edit can be changed later
   await p.evaluate(() => { const d = S.docs.find(x => x.id === 'f'); d.o = { k: 'f0' }; d.e = '{"0":{"s":[["flat",0.1,0.1,0.9,0.1,0.9,0.9,0.1,0.9]],"c":"paper"}}'; refresh(); });
   await p.evaluate(() => Edit.open(get('f'))); await p.waitForFunction(() => Edit.w); is('nothing to save yet', await p.isDisabled('[data-a=esave]'), true);
@@ -284,9 +293,9 @@ const is = (what, got, want) => {
   await p.click('[data-a=menu]'); await p.click('[data-n=lock]'); await shot(p, 'settings');
   is('a lock can be turned on', [(await calls(p)).at(-1), await p.locator('[data-a=away]').count()], [['set', 'lock', 'true'], 3]);
   await home(p); await p.click('[data-a=menu]'); await p.click('#sheet [data-a=backup]'); await p.fill('#b1', 'short'); await p.click('[data-a=dobackup]');
-  is('a short password is refused', (await p.textContent('#bw')).includes('8자'), true);
+  is('a short password is refused', (await p.textContent('.wrong')).includes('8자'), true);
   await p.fill('#b1', 'longenough'); await p.fill('#b2', 'longenougj'); await p.click('[data-a=dobackup]');
-  is('two different passwords are refused', (await p.textContent('#bw')).includes('달라요'), true);
+  is('two different passwords are refused', (await p.textContent('.wrong')).includes('달라요'), true);
   await shot(p, 'backup'); await calls(p);
   await p.fill('#b2', 'longenough'); await p.click('[data-a=dobackup]');
   is('backup', (await calls(p)).map(c => c.slice(0, 2)), [['backup', 'longenough']]);

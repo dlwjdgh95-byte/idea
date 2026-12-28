@@ -135,7 +135,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (Session.open) Session.unlock() else if (seen) ask()
+        if (Session.open) Session.unlock() else if (seen) { tell("show", false); ask() }
         seen = false
     }
 
@@ -185,7 +185,7 @@ class MainActivity : Activity() {
     /** Reads what nobody has read yet, while the box is open and on the screen. */
     private fun readOn() {
         if (reading.isShutdown) return
-        reading.execute {
+        runCatching { reading.execute {
             while (visible && Session.open && !isDestroyed) {
                 val d = runCatching { vault.unread(rough + unreadable) }.getOrNull() ?: break
                 val text = careful(d.blob, "") { Reader.read(vault.bytes(d.id), d) }
@@ -193,7 +193,7 @@ class MainActivity : Activity() {
                 if (runCatching { vault.read(d.id, d.blob, text) }.isFailure) break
                 tell("read", d.id)
             }
-        }
+        } }
     }
     /** What could not be read this time. It is tried again when the app starts anew. */
     private val unreadable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -507,7 +507,7 @@ class MainActivity : Activity() {
             val docs = live(s)
             val uris = ArrayList(docs.map(HandoutProvider::file))
             if (uris.isEmpty()) return@opened
-            runOnUiThread { startActivity(shareSheet(docs, uris)) }
+            runOnUiThread { runCatching { startActivity(shareSheet(docs, uris)) }.onFailure { tell("say", "보내지 못했어요") } }
         }
 
         internal fun shareSheet(docs: List<Doc>, uris: ArrayList<Uri>): Intent {

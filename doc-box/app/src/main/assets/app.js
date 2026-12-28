@@ -36,8 +36,11 @@ const P = {
   tap: '<path d="M9 13V5.500a1.700 1.700 0 0 1 3.400 0V11l5 1.200c1 .3 1.600 1.100 1.500 2.100l-.6 4.200c-.2 1.500-1.300 2.500-2.800 2.500h-2.800c-1 0-1.900-.4-2.500-1.200L6 14.500c-.9-1.300.8-2.700 2-1.600z"/>',
   move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
   text: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M12 9v7"/>',
-  bind: '<path d="M8 3h12v14H8zM4 7v14h12M11 8h6M11 12h6"/>',
   pages: '<path d="M4 5h6v8H4zM14 5h6v8h-6zM5 18h14M8 16l-3 2 3 2M16 16l3 2-3 2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200"/><circle cx="12" cy="12" r="6.500"/>',
+  noshot: '<path d="M8 3h9v13M17 20v1H7V7M4 4l16 16"/>',
+  boxout: '<path d="M4 9h16v11H4zM4 9l2-5h12l2 5M12 18v-6M9.500 14l2.500-2.500 2.500 2.500"/>',
+  boxin: '<path d="M4 9h16v11H4zM4 9l2-5h12l2 5M12 11.500v6M9.500 15l2.500 2.500 2.500-2.500"/>',
   clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
   again: '<path d="M4 12a8 8 0 1 0 2.600-5.900L4 8.500M4 4v4.500h4.500M12 8v4.500l3 1.800"/>',
   find: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/>',
@@ -45,7 +48,7 @@ const P = {
   warn: '<path d="M12 4l9 16H3zM12 10v4M12 17h.01"/>',
   empty: '<path d="M4 8h16v12H4zM4 8l2-4h12l2 4M9 12h6"/>',
   tune: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.800"/><circle cx="8" cy="17" r="2.800"/>',
-  chain: '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/>',
+  bind: '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/>',
   finger: '<path d="M6 17c1-2 1-3.500 1-5a5 5 0 0 1 10 0c0 3-.3 5-1 7M12 11.500c0 4-.5 6.500-2 9M4 13c0-6 3.500-9 8-9s8 3 8 8"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -81,11 +84,21 @@ function toast(text, undo) {
   clearTimeout(toastTimer);
   const t = $('#toast');
   t.hidden = false;
+  placeToast();
   t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>되돌리기</button>' : ''}`;
   if (undo) t.querySelector('button').onclick = () => { hideToast(); undo(); };
   toastTimer = setTimeout(hideToast, undo ? 6000 : 3500);
 }
-function hideToast() { clearTimeout(toastTimer); $('#toast').hidden = true; }
+const placeToast = () => $('#toast').classList.toggle('up', !!form || Scene.open() || !$('#full').hidden || !!cur && !wide());
+/** True the second time. Anything else that is touched in between takes the question back. */
+let asked = null;
+function twice(who, text) {
+  if (asked === who) { asked = null; hideToast(); return true; }
+  toast(text); asked = who;
+  return false;
+}
+const never = was => { if (was && asked === was) { asked = null; hideToast(); } };
+function hideToast() { asked = null; clearTimeout(toastTimer); $('#toast').hidden = true; }
 
 /** Changes the screen with a short glide. [dir] is 1 going in, -1 coming back, 0 in place. */
 function go(dir, change) {
@@ -111,18 +124,20 @@ const near = d => {
   if (!w) return '';
   const m = d.m.find(kv => kv.some(s => w.test(s))), x = m ? m.join(' ').trim() : d.x || '', hit = x.match(w);
   if (!hit) return '';
-  const i = hit.index, q = hit[0], from = Math.max(x.slice(0, i).search(/\S+\s*$/), i - 10, 0);
+  const i = hit.index, q = hit[0], from = m ? 0 : Math.max(x.slice(0, i).search(/\S+\s*$/), i - 10, 0);
   const cut = s => esc(s.replace(/\s+/g, ' '));
-  return `<small class="near">${ic(m ? 'copy' : 'text')}<span>${cut(x.slice(from, i))}<mark>${cut(x.slice(i, i + q.length))}</mark>${cut(x.slice(i + q.length, i + q.length + 24))}</span></small>`;
+  return `<small class="near">${ic(m ? 'key' : 'text')}<span>${cut(x.slice(from, i))}<mark>${cut(x.slice(i, i + q.length))}</mark>${cut(x.slice(i + q.length, i + q.length + 24))}</span></small>`;
 };
 const kind = d => {
   const e = expiry(d);
   return e ? `<small class="${e.soon ? 'soon' : ''}">${e.text}</small>` : `<small>${esc(d.f.toUpperCase())}${d.pages > 1 ? ` ${d.pages}쪽` : ''}</small>`;
 };
 
+/** On a wide screen: the document that stands open on the right. */
+const shown = () => wide() && !sel ? cur || (gone ? '' : (topic ? inTopic(topic)[0] : pinned()[0] || docs[0])?.id) : '';
 const row = d => {
   const on = sel && sel.has(d.id);
-  return `<div class="row ${wide() && !sel && d.id === cur ? 'now' : ''}" style="--c:${tp(d.t).c}" ${sel ? '' : `data-hold="doc" data-id="${d.id}"`}>
+  return `<div class="row ${d.id === shown() ? 'now' : ''}" style="--c:${tp(d.t).c}" ${sel ? '' : `data-hold="doc" data-id="${d.id}"`}>
     <button class="open" data-a="${sel ? 'tick' : 'doc'}" data-id="${d.id}"><span class="t">${img(d)}</span><span class="w"><strong>${esc(d.n)}</strong>${near(d) || kind(d)}</span></button>
     ${sel ? `<button data-a="tick" data-id="${d.id}" class="ck ${on ? 'on' : ''}" aria-label="${esc(d.n)} 고르기" aria-pressed="${on}">${on ? ic('check') : ''}</button>` : acts(d, 'mini')}</div>`;
 };
@@ -145,8 +160,8 @@ const values = d => d.m.map(([k, v], i) => `<div class="val"><button data-a="tex
 const none = (i, l) => `<div class="none">${ic(i)}<span>${l}</span></div>`;
 
 /** What the phone read and the person has not looked at yet. A tick stands where check digits agree. */
-const offers = (d, a) => `<div class="found"><div class="vh">${ic('text')}<h3>읽은 정보</h3><button class="ib" data-a="fno" data-id="${d.id}" aria-label="읽은 정보 치우기">${ic('x')}</button></div>
-  ${a.map(([k, v, s]) => `<p class="fv"><span><small>${esc(k)}</small><b>${esc(v)}</b></span>${s ? `<i class="yes" aria-label="검산 맞음">${ic('check')}</i>` : '<em>확인 필요</em>'}</p>`).join('')}
+const offers = (d, a) => `<div class="found"><div class="vh">${ic('text')}<h3>읽은 정보${a.every(x => x[2]) ? '' : '<em>확인 필요</em>'}</h3><button class="ib" data-a="fno" data-id="${d.id}" aria-label="읽은 정보 치우기">${ic('x')}</button></div>
+  ${a.map(([k, v, s], i) => `<button class="fv" data-a="ftext" data-id="${d.id}" data-i="${i}" aria-label="${esc(k)} 복사"><span><small>${esc(k)}</small><b>${esc(v)}</b></span>${s ? `<i class="yes" aria-label="검산 맞음">${ic('check')}</i>` : ''}${ic('copy')}</button>`).join('')}
   <div class="two"><button class="btn quiet" data-a="values" data-id="${d.id}">${ic('pen')}고치기</button><button class="btn" data-a="fyes" data-id="${d.id}">${ic('check')}저장</button></div></div>`;
 const vals = d => {
   const a = Read.offer(d);
@@ -178,11 +193,11 @@ function list() {
   }
   const pins = pinned(), fresh = docs.filter(d => d.added > backup).length;
   const top = pins.length ? `<p class="h">고정</p><div class="quick" data-sort="pins">${pins.map(quick).join('')}</div>`
-    : docs.length ? tipBox('pin', 'pin', '꾹 눌러 고정하면 여기에')
+    : docs.length ? ''
       : `<div class="ways"><button data-a="cam">${ic('cam')}카메라</button><button data-a="photos">${ic('img')}갤러리</button><button data-a="files">${ic('file')}파일</button></div>`;
   return `${top}<p class="h">주제</p><div class="holders" data-sort="topics">${topics.map(holder).join('')}<button class="holder more" data-a="newtopic"><span class="film none">${ic('plus')}</span><span class="n">주제 더하기</span></button></div>
     ${docs.length && about.secure === false ? tipBox('secure', 'warn', '폰 화면 잠금이 꺼져 있어요') : ''}
-    ${docs.length > 2 && fresh > (backup ? 9 : 0) ? tipBox(backup ? 'backup' + backup : 'backup', 'up', backup ? `백업 뒤 새 서류 ${fresh}개` : '백업 없음', '<button class="tag" data-a="backup">백업</button>') : ''}`;
+    ${docs.length > 2 && fresh > (backup ? 9 : 0) ? tipBox(backup ? 'backup' + backup : 'backup', 'boxout', backup ? `백업 뒤 새 서류 ${fresh}개` : '백업 없음', '<button class="tag" data-a="backup">백업</button>') : ''}`;
 }
 
 // Screens
@@ -212,7 +227,7 @@ function draw() {
       : `${a.length > 1 ? `<button class="ib" data-a="sel" aria-label="여러 개 고르기">${ic('ticks')}</button>` : ''}<button class="ib" data-a="topicmenu" data-t="${topic}" aria-label="더 보기">${ic('more')}</button>`}</div>`
       + (a.length ? `<div class="rows" data-sort="docs">${a.map(row).join('')}</div>` : none('empty', '비어 있음'));
   } else {
-    L.innerHTML = `<div class="bar"><h1>보관함</h1>${about.lock ? `<button class="ib" data-a="lock" aria-label="잠그기">${ic('lock')}</button>` : ''}<button class="ib" data-a="menu" aria-label="더 보기">${ic('more')}</button></div>
+    L.innerHTML = `<div class="bar"><h1>보관함</h1>${about.lock ? `<button class="ib" data-a="lock" aria-label="잠그기">${ic('lock')}</button>` : ''}<button class="ib" data-a="menu" aria-label="설정">${ic('gear')}</button></div>
       <input id="q" type="search" placeholder="서류 찾기" aria-label="서류 찾기" autocomplete="off" ${docs.length ? '' : 'hidden'}><div id="list">${list()}</div>`;
     const q = $('#q');
     q.value = query;
@@ -240,11 +255,11 @@ function draw() {
 }
 
 /** The put-in button stands aside while choosing, searching or reading one, and where its three ways are open already. */
-const fab = () => { $('#add').hidden = !!sel || (!!cur && !wide()) || !topic && (!!query.trim() || !docs.length); };
+const fab = () => { $('#add').hidden = !!sel || (!!cur && !wide()) || !topic && (!!query.trim() || !docs.length); placeToast(); };
 const take = s => { ({ topics, docs, taken } = s); bin = s.bin || []; tips = s.tips || []; backup = s.backup || 0; about = s; warm(); };
 function load() {
   const s = JSON.parse(Phone.state());
-  if (s.broken) return lockScreen('열리지 않아요. 앱을 지우지 말고 폰을 껐다 켜 보세요.', '<button class="tag" data-a="startover">백업에서 되살리기</button>');
+  if (s.broken) return lockScreen('열리지 않아요. 앱을 지우지 말고 폰을 껐다 켜 보세요.', '<button class="tag" data-a="startover">백업에서 가져오기</button>');
   if (s.locked) return lockScreen();
   $('#lock').hidden = true;
   $('#app').hidden = false;
@@ -282,28 +297,28 @@ function lockScreen(text, button = `<button class="btn" data-a="unlock">${ic('fi
 
 const mi = (a, i, l, more = '') => `<button role="menuitem" data-a="${a}" ${more}>${ic(i)}<span>${l}</span></button>`;
 /** The same as carrying it with a finger, for whom that is hard. */
-const steps = (what, id) => `<div class="mstep"><span>순서</span>${[['first', '맨 앞'], ['up', '앞'], ['down', '뒤']].map(([w, l]) => `<button role="menuitem" data-a="step" data-w="${w}" data-s="${what}" data-id="${id}">${l}</button>`).join('')}</div>`;
+const steps = (what, id) => `<div class="mstep"><span>순서</span>${(what === 'docs' ? [['first', '맨 위'], ['up', '위'], ['down', '아래']] : [['first', '맨 앞'], ['up', '앞'], ['down', '뒤']]).map(([w, l]) => `<button role="menuitem" data-a="step" data-w="${w}" data-s="${what}" data-id="${id}">${l}</button>`).join('')}</div>`;
 /** [held] by a long press: then its values are at hand too, which its own screen shows anyway. */
 function docMenu(d, held) {
   const id = `data-id="${d.id}"`, home = !topic && !query;
-  return (held ? d.m : []).slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '정보')}<small>${esc(v)}</small></span></button>`).join('')
+  const more = (d.pages > 1 ? mi('sheets', 'pages', '쪽 순서', id) : '') + (d.o ? mi('revert', 'again', '원본으로', id) : '')
+    + (d.pages && d.mime.startsWith('image/') ? '' : mi('openwith', 'file', '다른 앱으로 열기', id));
+  if (!held) return (d.pages ? mi('editor', 'tune', '편집', id) : '') + more;
+  return d.m.slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '정보')}<small>${esc(v)}</small></span></button>`).join('')
     + mi('values', 'pen', d.m.length ? '정보 고치기' : '정보 적기', id)
     + (d.pages ? mi('editor', 'tune', '편집', id) : '')
     + (d.x ? mi('words', 'text', '글자', id) : '')
-    + (d.pages > 1 ? mi('sheets', 'pages', '쪽 순서', id) : '')
-    + (d.o ? mi('revert', 'undo', '원본으로', id) : '')
     + mi('edit', 'tag', '이름·주제', id)
     + mi('pin', 'pin', d.pin ? '고정 풀기' : '고정', id)
     + (home && d.pin || topic === d.t ? steps(topic ? 'docs' : 'pins', d.id) : '')
-    + (d.pages && d.mime.startsWith('image/') ? '' : mi('openwith', 'file', '다른 앱으로 열기', id))
-    + mi('del', 'bin', '지우기', id);
+    + more + mi('del', 'bin', '지우기', id);
 }
 function topicMenu(t) {
   const n = inTopic(t.id).length, id = `data-t="${t.id}"`;
   return (topic ? '' : mi('addto', 'plus', '여기에 넣기', id)) + mi('topicedit', 'tag', '이름·색', id)
     + (topic && n > 1 ? mi('byname', 'sort', '이름순', id) + mi('bynew', 'clock', '최근순', id) : '')
     + (n ? mi('tshare', 'share', '모두 공유', id) + mi('tsave', 'save', '모두 다운로드', id) : '')
-    + (topics.length > 1 ? steps('topics', t.id) : '')
+    + (topic ? '' : steps('topics', t.id))
     + (topics.length > 1 ? mi('topicdel', 'bin', '지우기', id) : '');
 }
 /** Opens beside what it belongs to, where there is room. */
@@ -395,13 +410,7 @@ function shut() {
 /** Closing by the back key, a pull or a tap outside. Files just read are thrown away only after a second thought. */
 function dismiss() {
   if (!form) return;
-  if ((form.kind === 'new' || form.dirty) && !form.sure) {
-    const f = form;
-    f.sure = true;
-    setTimeout(() => { f.sure = false; }, 3500);
-    toast(f.kind === 'new' ? '한 번 더 누르면 넣지 않아요' : '한 번 더 누르면 버려요');
-    return;
-  }
+  if ((form.kind === 'new' || form.dirty) && !twice(form, form.kind === 'new' ? '한 번 더 누르면 넣지 않아요' : '한 번 더 누르면 버려요')) return;
   if (form.kind === 'new') { Phone.drop(ids(form.items)); refresh(); }
   if (form.kind === 'restore') Phone.restoreStop();
   shut();
@@ -420,19 +429,19 @@ const addSheet = () => sheet(`<h2>넣기</h2><div class="from">${[['cam', 'cam',
 const day = ms => { const d = new Date(ms); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
 const flip = (name, i, l, on) => `<button class="src flip2" role="switch" aria-checked="${on}" data-a="set" data-n="${name}">${ic(i)}<span>${l}</span><i class="knob"></i></button>`;
 const AWAYS = [[0, '바로'], [60000, '1분'], [300000, '5분']];
-const menuSheet = () => sheet('<h2>더 보기</h2>'
+const menuSheet = () => sheet('<h2>설정</h2>'
   + flip('lock', 'finger', '지문 잠금', about.lock)
   + (about.lock ? `<div class="tags sub" role="group" aria-label="다시 잠그기"><span>나간 뒤</span>${AWAYS.map(([m, l]) => `<button class="tag" data-a="away" data-m="${m}" aria-pressed="${about.away === m}">${l}</button>`).join('')}</div>` : '')
   + flip('tidy', 'flat', '사진 자동 보정', about.tidy)
-  + flip('noShots', 'cam', '화면 캡처 막기', about.noShots)
-  + item('backup', 'up', '백업', backup ? day(backup) : '')
-  + item('restore', 'again', '백업에서 가져오기')
+  + flip('noShots', 'noshot', '화면 캡처 막기', about.noShots)
+  + item('backup', 'boxout', '백업', backup ? day(backup) : '')
+  + item('restore', 'boxin', '백업에서 가져오기')
   + item('bins', 'bin', '휴지통', bin.length ? `${bin.length}개` : '')
   + `<div class="facts"><span>${ic('lock')}암호화</span><span>${ic('off')}인터넷 안 씀</span><span class="soon">${ic('warn')}앱을 지우면 서류도 지워짐</span></div><p class="ver">${esc(about.version || '')}</p>`);
 
 const binSheet = () => sheet(`<h2>휴지통</h2>${bin.length ? '' : none('bin', '비어 있음')}`
   + bin.map(d => `<div class="row" style="--c:${tp(d.t).c}"><span class="t">${img(d)}</span><span class="w"><strong>${esc(d.n)}</strong><small>${Math.max(1, 30 - Math.floor((Date.now() - d.binned) / 864e5))}일 뒤 지워짐</small></span><button class="tag" data-a="unbin" data-b="${d.id}">되살리기</button></div>`).join('')
-  + (bin.length ? '<button class="btn w quiet" data-a="purge">모두 비우기</button>' : ''));
+  + (bin.length ? '<button class="btn w quiet" data-a="purge">비우기</button>' : ''));
 
 const PHOTO = /^(\d{6,}.*|IMG.*|PXL.*|Screenshot.*|image.*|사진|KakaoTalk.*|temp.*|[0-9a-f-]{16,})$/i;
 /** A half-filled sheet that waits below another one, or behind the editor. */
@@ -449,14 +458,14 @@ const raw = id => taken.find(d => d.id === id);
 const topicOf = (f, g) => f.info[g].t || f.t;
 const today = () => { const d = new Date(); return `서류 ${d.getMonth() + 1}.${d.getDate()}`; };
 /** What a new document is called when nobody writes a name. */
-const plain = ids => { const n = raw(ids[0]).n; return PHOTO.test(n) ? today() : n; };
+const plain = ids => { const n = ids.map(id => Read.kind(raw(id).x || '')).find(Boolean) || raw(ids[0]).n; return PHOTO.test(n) ? today() : n; };
 
 function newForm(was = kept) {
   kept = null;
-  const f = was?.kind === 'new' ? was : { kind: 'new', order: [], of: {}, info: {}, t: topic || topics[0].id, own: !!topic, n: 0, again: () => newForm(f), topicTo: id => topicTo(f, id) };
+  const f = was?.kind === 'new' ? was : { kind: 'new', order: [], out: [], of: {}, info: {}, t: topic || topics[0].id, own: !!topic, n: 0, again: () => newForm(f), topicTo: id => topicTo(f, id) };
   f.items = taken;
   // The newest stands first in the box, but pages come in the order they were chosen.
-  f.order = f.order.filter(raw).concat(taken.map(d => d.id).reverse().filter(id => !f.order.includes(id)));
+  f.order = f.order.filter(raw).concat(taken.map(d => d.id).reverse().filter(id => !f.order.includes(id) && !f.out.includes(id)));
   f.order.forEach(id => { if (!f.of[id]) { f.of[id] = ++f.n; f.info[f.n] = { n: '' }; } });
   if (!topics.some(t => t.id === f.t)) f.t = topics[0].id;
   if (topics.some(t => t.id === about.want)) { f.t = about.want; f.own = true; Phone.wanted(); about.want = ''; }
@@ -475,16 +484,17 @@ function showNew(f, moved) {
   outOf(f).forEach(r => { if (seen.has(r.g)) { f.info[++f.n] = { n: '', t: f.info[r.g].t, own: f.info[r.g].own }; r.ids.forEach(id => { f.of[id] = f.n; }); } seen.add(r.g); });
   const outs = outOf(f), many = o.length > 1, all = o.filter(can).length > 1;
   $('#how').innerHTML = all ? `<button class="tag" data-a="fbind" data-v="${outs.length === 1 ? 0 : 1}">${ic(outs.length === 1 ? 'file' : 'bind')}${outs.length === 1 ? '모두 따로' : '모두 묶기'}</button>` : '';
+  $('#outs').style.minHeight = '';
   const s = $('#sheet .shots');
   s.classList.toggle('lone', !many);
   s.innerHTML = o.map((id, i) => {
     const d = raw(id), r = outs.find(x => x.g === f.of[id]), on = f.of[id] === f.of[o[i + 1]];
-    return `<div class="pg ${on ? 'on' : ''}" ${many ? 'data-hold="page"' : ''} data-id="${id}"><button class="shot" ${can(id) ? `data-a="neweditor" data-b="${id}" aria-label="${esc(d.n)} 편집"` : ''}>${img(d)}${can(id) ? `<i class="pen">${ic('tune')}</i>` : ''}${about.rough?.includes(id) ? '<i class="spin"></i>' : ''}</button>${r.ids.length > 1 ? `<b>${r.ids.indexOf(id) + 1}</b>` : ''}${
-      o[i + 1] && can(id) && can(o[i + 1]) ? `<button class="link" data-a="flink" data-i="${i}" aria-pressed="${on}" aria-label="다음 것과 묶기">${ic('chain')}</button>` : ''}</div>`;
+    return `<div class="pg ${on ? 'on' : ''}" ${many ? 'data-hold="page"' : ''} data-id="${id}"><button class="shot" ${can(id) ? `data-a="neweditor" data-b="${id}" aria-label="${esc(d.n)} 편집"` : ''}>${img(d)}${can(id) ? `<i class="pen">${ic('tune')}</i>` : ''}${about.rough?.includes(id) ? '<i class="spin"></i>' : ''}</button>${r.ids.length > 1 ? `<b>${r.ids.indexOf(id) + 1}</b>` : ''}${many ? `<button class="ib" data-a="shotdrop" data-b="${id}" aria-label="${esc(d.n)} 빼기">${ic('x')}</button>` : ''}${
+      o[i + 1] && can(id) && can(o[i + 1]) ? `<button class="link" data-a="flink" data-i="${i}" aria-pressed="${on}" aria-label="다음 것과 묶기">${ic('bind')}</button>` : ''}</div>`;
   }).join('') + `<button class="shot more" data-a="shotmore" aria-label="더 넣기">${ic('plus')}</button>`;
   $('#outs').innerHTML = outs.length === 1
     ? `<label for="fn">이름</label><input id="fn" data-g="${outs[0].g}" maxlength="80" autocomplete="off" value="${esc(f.info[outs[0].g].n)}" placeholder="${esc(plain(outs[0].ids))}">${chips(topicOf(f, outs[0].g))}`
-    : `<label>문서 ${outs.length}개</label>${outs.map(r => { const t = tp(topicOf(f, r.g)); return `<div class="out"><span class="t">${img(raw(r.ids[0]))}${r.ids.length > 1 ? `<b>${r.ids.length}쪽</b>` : ''}</span><input data-g="${r.g}" maxlength="80" autocomplete="off" aria-label="이름" value="${esc(f.info[r.g].n)}" placeholder="${esc(plain(r.ids))}"><button class="top" style="--c:${t.c}" data-a="outtopic" data-g="${r.g}" aria-label="주제 ${esc(t.n)}">${esc(t.n)}</button></div>`; }).join('')}${chips(sameTopic(f), '모두 같은 주제로')}`;
+    : `<label>서류 ${outs.length}개</label>${outs.map(r => { const t = tp(topicOf(f, r.g)); return `<div class="out"><span class="t">${img(raw(r.ids[0]))}${r.ids.length > 1 ? `<b>${r.ids.length}쪽</b>` : ''}</span><input data-g="${r.g}" maxlength="80" autocomplete="off" aria-label="이름" value="${esc(f.info[r.g].n)}" placeholder="${esc(plain(r.ids))}"><button class="top" style="--c:${t.c}" data-a="outtopic" data-g="${r.g}" aria-label="주제 ${esc(t.n)}">${esc(t.n)}</button></div>`; }).join('')}${chips(sameTopic(f), '모두 같은 주제로')}`;
 }
 const sameTopic = f => { const a = new Set(outOf(f).map(r => topicOf(f, r.g))); return a.size === 1 ? [...a][0] : ''; };
 /** Gives a topic to the document that asked for it, or to all of them. */
@@ -501,25 +511,27 @@ function guess() {
   let new1 = false;
   // All pages of one paper, chosen in another order: they stand where the first of them stood.
   const own = f.order.filter(page), of = own.length > 1 && page(own[0])[1], in1 = [...own].sort((a, b) => page(a)[0] - page(b)[0]);
-  if (!f.linked && !f.moved && own.length === of && in1.every((id, i) => page(id)[0] === i + 1 && page(id)[1] === of) && in1.join() !== own.join()) {
+  if (!f.linked && !f.moved && !f.dirty && own.length === of && in1.every((id, i) => page(id)[0] === i + 1 && page(id)[1] === of) && in1.join() !== own.join()) {
     const at = f.order.indexOf(own[0]), others = f.order.filter(id => !own.includes(id));
     others.splice(at, 0, ...in1); f.order = others; new1 = true;
   }
   const on = f.order.map(page);
-  if (!f.linked) on.forEach((p, i) => {
+  if (!f.linked && !f.dirty) on.forEach((p, i) => {
     const q = on[i + 1], [a, b] = [f.of[f.order[i]], f.of[f.order[i + 1]]];
     if (p && q && a !== b && p[1] === q[1] && q[0] === p[0] + 1) { f.order.forEach(id => { if (f.of[id] === b) f.of[id] = a; }); new1 = true; }
   });
   outOf(f).forEach(({ g, ids }) => {
     const x = f.info[g], k = ids.map(id => Read.kind(text(id))).find(Boolean);
     if (!k) return;
-    if (!x.typed && x.n !== k) { x.n = k; new1 = true; }
+    // A field the person is in is not written into. The name then stands there in grey.
+    if (!x.typed && x.n !== k) { if (document.activeElement?.dataset.g !== String(g)) x.n = k; new1 = true; }
     const t = !f.own && !x.own && homeOf(k);
     if (t && x.t !== t) { x.t = t; new1 = true; }
   });
   if (!new1) return;
-  const a = document.activeElement, g = a?.dataset?.g, at = a?.selectionStart;
+  const a = document.activeElement, g = a?.dataset?.g, at = a?.selectionStart, high = $('#outs').offsetHeight;
   f.show();
+  $('#outs').style.minHeight = high + 'px'; // so that a finger on its way meets what it was meant for
   if (g) { const i = $(`#outs input[data-g="${g}"]`); if (i) { i.focus(); i.setSelectionRange(at, at); } }
 }
 
@@ -559,7 +571,7 @@ function topicForm(t) {
 function topicGone(t) {
   const n = inTopic(t.id).length, rest = topics.filter(x => x.id !== t.id);
   if (!n) { if (under) { form = under; under = null; } return dropTopic(t); }
-  sheet(`<h2>‘${esc(t.n)}’ 지우기</h2>${chips('', `서류 ${n}개 옮길 곳`, rest)}<button class="btn w" data-a="topicgo" disabled>옮기고 지우기</button>`, { kind: 'gone', id: t.id });
+  sheet(`<h2>‘${esc(t.n)}’ 지우기</h2>${chips('', `서류 ${n}개 옮길 주제`, rest)}<button class="btn w" data-a="topicgo" disabled>옮기고 지우기</button>`, { kind: 'gone', id: t.id });
 }
 function dropTopic(t, to) {
   const was = topics, moved = inTopic(t.id);
@@ -572,10 +584,20 @@ function dropTopic(t, to) {
   toast(`‘${t.n}’ 지움`, () => { Phone.topics(JSON.stringify(was)); if (to) Phone.move(ids(moved), t.id); refresh(); if (form?.again) form.again(); });
 }
 
+/** Says below a field what is wrong with it. */
+function wrong(id, text) {
+  const f = $(id);
+  document.querySelectorAll('#sheet input.bad').forEach(i => i.classList.remove('bad'));
+  document.querySelectorAll('#sheet .wrong').forEach(p => p.remove());
+  f.classList.add('bad');
+  f.insertAdjacentHTML('afterend', `<p class="warn bad wrong" role="alert">${ic('warn')}${text}</p>`);
+  f.focus();
+}
+
 const backupForm = () => sheet(`<h2>백업</h2>
   <label for="b1">비밀번호</label><input id="b1" type="password" autocomplete="new-password" placeholder="8자 이상">
   <label for="b2">한 번 더</label><input id="b2" type="password" autocomplete="new-password">
-  <p class="warn bad" id="bw" hidden></p><p class="warn">${ic('warn')}잊으면 되살릴 수 없어요</p><button class="btn w" data-a="dobackup">드라이브나 PC에 저장</button>`, { kind: 'backup' });
+  <p class="warn">${ic('warn')}잊으면 되살릴 수 없어요</p><button class="btn w" data-a="dobackup">드라이브나 PC에 저장</button>`, { kind: 'backup' });
 
 const restoreForm = bad => sheet(`<h2>백업에서 가져오기</h2><label for="r1">백업 비밀번호</label><input id="r1" type="password" autocomplete="off"><p class="warn">${esc(bad || '')}</p><button class="btn w" data-a="dorestore">가져오기</button>`, { kind: 'restore' });
 
@@ -591,7 +613,7 @@ function closeFull() { $('#full').hidden = true; $('#full').innerHTML = ''; }
 // What a tap does
 
 function flash(b) {
-  const s = b.querySelector('svg');
+  const s = [...b.querySelectorAll('svg')].at(-1);
   b.classList.add('ok');
   Phone.buzz('done');
   if (s) s.innerHTML = P.check;
@@ -648,7 +670,7 @@ const DO = {
     if (!menu) flash(b);
     if (k === 'page' && d.pages > 1) toast('첫 쪽만 그림으로 복사됨');
     else if (k === 'page') toast('그림으로 복사됨');
-    else if (k === 'file') toast('복사됨. 안 붙으면 공유로 보내세요');
+    else if (k === 'file') toast('파일로 복사됨');
     else if (menu) toast('복사됨');
   },
   save: (b, d) => Phone.download(ids([d])),
@@ -657,13 +679,19 @@ const DO = {
     Phone.copyText('j' in b.dataset ? forms(v)[+b.dataset.j] : v);
     if (b.closest('#menu')) toast(`${k || '정보'} 복사됨`); else flash(b);
   },
+  ftext: (b, d) => { Phone.copyText(Read.offer(d)[+b.dataset.i][1]); flash(b); },
   values: (b, d) => { closeFull(); Values.open(d); },
   vclose: () => Values.leave(), vsave: () => Values.save(),
-  vadd: b => { Values.row(b.dataset.k, '', true); Values.presets(); },
-  vdel: b => { b.closest('.vr').remove(); Values.presets(); },
+  vadd: b => { Values.row(b.dataset.k, '', true); Values.presets(); Values.check(); },
+  vdel: b => { b.closest('.vr').remove(); Values.presets(); Values.check(); },
   editor: (b, d) => Edit.open(d),
   neweditor: b => { const d = raw(b.dataset.b); kept = form; shut(); Edit.open(d); },
   shotmore: b => openMenu([['cam', 'cam', '카메라'], ['photos', 'img', '갤러리'], ['files', 'file', '파일']].map(a => mi(...a)).join(''), b),
+  shotdrop: b => {
+    const f = form, id = b.dataset.b, was = [...f.order];
+    f.order = was.filter(x => x !== id); f.out.push(id); f.dirty = true; f.show();
+    toast('뺌', () => { if (form !== f) return; f.out = f.out.filter(x => x !== id); f.order = was.filter(x => f.order.includes(x) || x === id).concat(f.order.filter(x => !was.includes(x))); f.show(); });
+  },
   flink: b => {
     const f = form, i = +b.dataset.i, [x, y] = [f.of[f.order[i]], f.of[f.order[i + 1]]];
     f.linked = f.dirty = true;
@@ -714,7 +742,7 @@ const DO = {
     if (to !== i) { a.splice(to, 0, a.splice(i, 1)[0]); go(0, () => Hold.sorted(s, a)); }
   },
   openwith: (b, d) => Phone.openWith(d.id),
-  startover: () => sheet('<h2>새 보관함에 되살릴까요?</h2><p class="s">백업 파일과 비밀번호가 필요해요. 열리지 않는 보관함도 지우지 않아요.</p><button class="btn w" data-a="startgo">되살리기</button>'),
+  startover: () => sheet('<h2>새 보관함에 가져올까요?</h2><p class="s">백업 파일과 비밀번호가 필요해요. 열리지 않는 보관함도 지우지 않아요.</p><button class="btn w" data-a="startgo">가져오기</button>'),
   startgo: () => { shut(); Phone.startOver(); },
   away: b => { Phone.set('away', b.dataset.m); refresh(); menuSheet(); },
   set: b => {
@@ -729,7 +757,7 @@ const DO = {
   add: addSheet, menu: menuSheet, bins: binSheet,
   addto: b => { topic = b.dataset.t; cur = null; draw(); addSheet(); },
   unbin: b => { Phone.unbin(JSON.stringify([b.dataset.b])); refresh(); binSheet(); toast('되살림'); },
-  purge: () => sheet(`<h2>${bin.length}개 완전히 지우기</h2><p class="s">되살릴 수 없어요</p><button class="btn w" data-a="purgego">지우기</button><button class="btn w quiet" data-a="bins">취소</button>`),
+  purge: () => sheet(`<h2>휴지통 비우기</h2><p class="s">${bin.length}개, 되살릴 수 없어요</p><button class="btn w" data-a="purgego">비우기</button>`),
   purgego: () => { Phone.drop(ids(bin)); refresh(); shut(); toast('비움'); },
   cam: () => fetchMore('camera'), photos: () => fetchMore('photos'), files: () => fetchMore('files'),
   ftopic: b => {
@@ -743,6 +771,7 @@ const DO = {
     const f = form;
     if (f.kind === 'new') {
       putting = true;
+      if (f.out.length) Phone.drop(JSON.stringify(f.out));
       const all = outOf(f).map(r => ({ ids: r.ids, n: f.info[r.g].n.trim() || plain(r.ids), t: topicOf(f, r.g) }));
       // Put in before the phone had read them: the name and the topic follow, where the person chose none.
       hasty = outOf(f).map((r, i) => { const x = f.info[r.g]; return { n: !x.n && all[i].n, t: !f.own && !x.own && !x.t && all[i].t }; });
@@ -750,7 +779,7 @@ const DO = {
       return shut();
     }
     const name = $('#fn').value.trim();
-    if (!name) { $('#fn').focus(); return toast('이름을 적어 주세요'); }
+    if (!name) return wrong('#fn', '이름을 적어 주세요');
     Phone.edit(f.id, name, f.t, JSON.stringify(get(f.id).m));
     shut(); go(0, refresh); toast('저장됨');
   },
@@ -759,8 +788,8 @@ const DO = {
   color: b => { form.dirty = true; form.c = b.dataset.c; document.querySelectorAll('.sw').forEach(c => c.setAttribute('aria-pressed', c === b)); },
   tput: () => {
     const n = $('#tn').value.trim(), { id, c } = form;
-    if (!n) { $('#tn').focus(); return toast('이름을 적어 주세요'); }
-    if (topics.some(t => t.n === n && t.id !== id)) return toast('같은 이름이 있어요');
+    if (!n) return wrong('#tn', '이름을 적어 주세요');
+    if (topics.some(t => t.n === n && t.id !== id)) return wrong('#tn', '같은 이름이 있어요');
     Phone.topics(JSON.stringify(id ? topics.map(t => t.id === id ? { id, n, c } : t) : [...topics, { id, n, c }]));
     refresh();
     const seen = !!under; // the sheet below shows it
@@ -775,10 +804,9 @@ const DO = {
   tsave: b => Phone.download(ids(inTopic(b.dataset.t))),
   backup: () => docs.length ? backupForm() : (shut(), toast('백업할 서류가 없어요')),
   dobackup: () => {
-    const a = $('#b1').value, w = $('#bw');
-    const no = (id, t) => { w.hidden = false; w.innerHTML = ic('warn') + t; ['b1', 'b2'].forEach(i => $('#' + i).classList.toggle('bad', i === id)); $('#' + id).focus(); };
-    if (a.length < 8) return no('b1', '8자 이상으로 정해 주세요');
-    if (a !== $('#b2').value) return no('b2', '두 비밀번호가 달라요');
+    const a = $('#b1').value;
+    if (a.length < 8) return wrong('#b1', '8자 이상으로 정해 주세요');
+    if (a !== $('#b2').value) return wrong('#b2', '두 비밀번호가 달라요');
     const d = new Date(), p = n => String(n).padStart(2, '0');
     shut(); Phone.backup(a, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`);
   },
@@ -787,14 +815,17 @@ const DO = {
 };
 
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-a]');
+  const b = e.target.closest('[data-a]'), was = asked;
   if (e.target.id === 'mveil') return closeMenu();
   if (b && DO[b.dataset.a]) {
     if (b.closest('#menu') && b.dataset.a !== 'step') closeMenu(); // several steps in a row
     DO[b.dataset.a](b, b.dataset.id && get(b.dataset.id), e);
+    never(was);
   } else if (e.target.id === 'veil') dismiss();
 });
 document.addEventListener('input', e => {
+  never(asked);
+  if (Values.d) Values.check();
   if (!form || !e.target.closest('#sheet')) return;
   form.dirty = true;
   if (e.target.dataset.g) Object.assign(form.info[e.target.dataset.g], { n: e.target.value, typed: true });
@@ -867,11 +898,12 @@ const App = {
       made.forEach((id, i) => { if (hasty[i]?.n || hasty[i]?.t) late.set(id, hasty[i]); });
       hasty = [];
       refresh();
+      setTimeout(() => made.map(get).filter(Boolean).forEach(settle), 0); // it may have been read in the meantime
       const at = new Set(made.map(id => get(id)?.t));
       if (at.size === 1) topic = [...at][0]; else topic = null;
       cur = made.length === 1 ? made[0] : null; query = ''; sel = null;
       go(0, draw);
-      toast(made.length > 1 ? `${made.length}개 넣음` : `‘${tp(topic).n}’에 넣음`);
+      toast(`${[...at].map(t => `‘${tp(t).n}’`).join(' ')}에 ${made.length > 1 ? `${made.length}개 ` : ''}넣음`);
     }
     if (what === 'bound') {
       const was = bound;
@@ -880,7 +912,7 @@ const App = {
       toast('묶음', () => { Phone.unbin(JSON.stringify(was)); Phone.bin(JSON.stringify([data])); cur = null; go(0, refresh); });
     }
     if (what === 'goto' && topics.some(t => t.id === data)) { if (form) return; Scene.open() || go(0, () => { topic = data; cur = sel = null; draw(); }); }
-    if (what === 'edited') { Scene.close(); go(0, refresh); toast('저장됨'); }
+    if (what === 'edited') { Scene.close(); drawn = ''; go(0, refresh); toast('저장됨'); }
     if (what === 'restore') restoreForm();
     if (what === 'restoreBad') restoreForm(data);
     if (what === 'restored') { shut(); refresh(); toast(data ? `${data}개 가져옴` : '모두 이미 있어요'); }

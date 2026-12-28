@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
  * ["turn"], ["crop",x,y,w,h], ["flat",x0,y0,...,x3,y3] (corners from the top left, clockwise), ["hide",x,y,w,h].
  * [color] is "", "clear", "paper" or "gray" and comes last. A hidden part is painted over in the picture itself.
  */
-class Edit(private val steps: List<List<Any>>, private val color: String) {
+class Edit(internal val steps: List<List<Any>>, private val color: String) {
     val empty get() = steps.isEmpty() && color.isEmpty()
     fun json(): String = JSONObject().put("0", JSONObject().put("s", JSONArray(steps.map { JSONArray(it) })).put("c", color)).toString()
 

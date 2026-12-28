@@ -1,6 +1,10 @@
 package com.docbox.vault
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -44,11 +48,28 @@ object Corners {
         val whole = read(b)
         // A portrait, a room or a thing on a table is no paper.
         if (letters(whole) < WRITING) return Tidied(Edit.NONE, whole)
-        val text = read(e.on(b))
-        if (letters(text) >= letters(whole) * .9f) return Tidied(e, text)
-        // Two pages side by side, or several sheets: all of it stays, only whiter.
+        fun keeps(text: String) = letters(text) >= letters(whole) * .9f
+        // Two pages side by side, or several sheets: then something is written outside of the one that was found.
+        val flat = e.steps.firstOrNull()
+        if (flat == null || letters(read(without(b, flat))) <= letters(whole) * .1f) {
+            val text = read(e.on(b))
+            if (keeps(text)) return Tidied(e, text)
+        }
+        // All of it stays, and is only made whiter, where that leaves the letters as they are.
+        val white = Edit(emptyList(), "paper")
         val s = small(b, 600)
-        return Tidied(if (!card(s) && dull(s)) Edit(emptyList(), "paper") else Edit.NONE, null)
+        if (flat != null && !card(s) && dull(s)) { val text = read(white.on(b)); if (keeps(text)) return Tidied(white, text) }
+        return Tidied(Edit.NONE, whole)
+    }
+
+    /** The photo with the sheet that was found painted over. */
+    private fun without(b: Bitmap, flat: List<Any>): Bitmap = b.copy(Bitmap.Config.ARGB_8888, true).also { o ->
+        val p = flat.drop(1).map { (it as Number).toFloat() }
+        Canvas(o).drawPath(Path().apply {
+            moveTo(p[0] * b.width, p[1] * b.height)
+            for (k in 1..3) lineTo(p[2 * k] * b.width, p[2 * k + 1] * b.height)
+            close()
+        }, Paint().apply { color = Color.GRAY })
     }
 
     private const val WRITING = 20

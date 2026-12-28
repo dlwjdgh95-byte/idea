@@ -116,7 +116,8 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         if (list.baseFile.exists()) list.baseFile.copyTo(File(dir, "list.bad"), overwrite = true)
         // The older list may point to an edit that a newer one replaced. The original is still there then.
         val old = _docs.mapNotNull { d ->
-            if (here(d.now)) d else d.orig?.takeIf(::here)?.let { d.with(it).copy(orig = null) }
+            // Without its small picture it is still the document.
+            if (File(files, d.blob).exists()) d.copy(thumb = d.thumb && File(files, d.blob + ".t").exists()) else d.orig?.takeIf(::here)?.let { d.with(it).copy(orig = null) }
         }
         write(_topics, found + old)
     }
@@ -244,11 +245,10 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         val now = System.currentTimeMillis()
         synchronized(this) {
             val gone = from.map { it.id }.toSet()
-            val at = _docs.indexOfFirst { it.id == first.id }
-            save(docs = _docs.flatMapIndexed { i, d ->
-                val rest = listOf(if (d.id in gone) d.copy(stage = "bin", binned = now) else d)
-                if (i == at) listOf(one) + rest else rest
-            })
+            // It stands where the first of them stood.
+            val at = _docs.indexOfFirst { it.id == first.id }.coerceAtLeast(0)
+            val rest = _docs.map { if (it.id in gone) it.copy(stage = "bin", binned = now) else it }
+            save(docs = rest.take(at) + one + rest.drop(at))
         }
         return one
     }

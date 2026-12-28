@@ -8,6 +8,7 @@ import java.io.File
 /** Writes down what new photos get by themselves. They are put into files/tidy by hand. */
 class TidyTest {
     @Test fun photos() {
+        Reader.patience = 600
         val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "tidy")
         assumeTrue(dir.exists())
         dir.listFiles()!!.filter { it.extension == "jpg" }.sorted().forEach { f ->
