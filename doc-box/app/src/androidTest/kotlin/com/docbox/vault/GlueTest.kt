@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.MediaStore
@@ -46,10 +48,15 @@ class GlueTest {
             ) as MainActivity
         }
         bridge = a.Bridge()
-        Session.unlock()
     }
 
-    @After fun close() { Vault.set(null); Session.lock(); dir.deleteRecursively() }
+    @After fun close() { Vault.set(null); locks(false); dir.deleteRecursively() }
+
+    private fun locks(on: Boolean) {
+        Session.settings(c).edit().putBoolean("lock", on).commit()
+        Session.load(c)
+        Session.lock()
+    }
 
     private fun until(what: String, ms: Long = 60_000, f: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
@@ -75,17 +82,58 @@ class GlueTest {
         }
     }.toByteArray()
 
-    @Test fun pageGetsItsFilesOnlyWhileOpen() {
+    private fun two() = ByteArrayOutputStream().also { o ->
+        PdfDocument().run {
+            for (i in 1..2) startPage(PdfDocument.PageInfo.Builder(420, 594, i).create()).let {
+                it.canvas.drawText("page $i", 40f, 80f, Paint().apply { textSize = 40f })
+                finishPage(it)
+            }
+            writeTo(o); close()
+        }
+    }.toByteArray()
+
+    @Test fun anEditedPdfIsAPdfAgain() {
+        val d = put("등본.pdf", two())
+        val turn = "{\"s\":[[\"turn\"],[\"hide\",0,0,0.5,0.5]],\"c\":\"\"}"
+        val seen = BitmapFactory.decodeStream(page("https://box.local/e/${d.id}/1?s=" + Uri.encode(turn)).data)
+        assertTrue(seen.width > seen.height)
+        assertTrue(Color.red(seen.getPixel(20, 20)) < 20)
+        bridge.editSave(d.id, "{\"1\":$turn}")
+        until("edited") { v.doc(d.id)!!.orig != null }
+        val e = v.doc(d.id)!!
+        assertEquals("application/pdf", e.mime)
+        assertEquals(2, e.pages)
+        val (one, second) = (0..1).map { Pictures.page(v.bytes(d.id), it, 1000).bitmap }
+        assertTrue(one.height > one.width && second.width > second.height)
+        assertTrue(Color.red(second.getPixel(20, 20)) < 20 && Color.red(second.getPixel(900, 600)) > 235)
+        // The size of the paper stays, to the point.
+        val first = Pictures.page(two(), 0, 1000).scale
+        assertEquals(first, Pictures.page(v.bytes(d.id), 0, 1000).scale, .02f)
+        bridge.revert(d.id)
+        assertEquals(null, v.doc(d.id)!!.orig)
+    }
+
+    @Test fun aBigPhotoKeepsItsPointsWhenEdited() {
+        val b = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(230, 225, 210)) }
+        val d = put("큰.jpg", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray())
+        bridge.editSave(d.id, "{\"0\":{\"s\":[[\"turn\"]],\"c\":\"paper\"}}")
+        until("edited", 170_000) { v.doc(d.id)!!.orig != null }
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        v.bytes(d.id).let { BitmapFactory.decodeByteArray(it, 0, it.size, o) }
+        assertEquals(3000 to 4000, o.outWidth to o.outHeight)
+    }
+
+    @Test fun pageGetsItsFilesAtOnceUnlessALockIsOn() {
         val d = put("여권.jpg", jpg)
         val p = put("등본.pdf", pdf)
         assertEquals("text/html", page("https://box.local/index.html").mimeType)
-        assertArrayEquals(jpg, page("https://box.local/p/${d.id}/0").data.readBytes())
-        assertTrue(BitmapFactory.decodeStream(page("https://box.local/p/${p.id}/0").data).height > 1000)
+        assertArrayEquals(jpg, page("https://box.local/p/${d.id}/${d.blob}/0").data.readBytes())
+        assertTrue(BitmapFactory.decodeStream(page("https://box.local/p/${p.id}/${p.blob}/0").data).height > 1000)
         assertEquals("image/jpeg", page("https://box.local/t/${p.id}").mimeType)
         assertEquals(404, page("https://example.com/index.html").statusCode)
         assertEquals(2, JSONObject(bridge.state()).getJSONArray("docs").length())
-        Session.lock()
-        assertEquals(404, page("https://box.local/p/${d.id}/0").statusCode)
+        locks(true)
+        assertEquals(404, page("https://box.local/p/${d.id}/${d.blob}/0").statusCode)
         assertEquals(404, page("https://box.local/t/${p.id}").statusCode)
         assertEquals("{\"locked\":true}", bridge.state())
     }

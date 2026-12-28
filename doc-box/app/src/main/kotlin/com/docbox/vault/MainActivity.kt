@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -17,8 +18,10 @@ import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.HapticFeedbackConstants
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -40,11 +43,18 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private val work = Executors.newSingleThreadExecutor()
     private val vault get() = Vault.get(this)
+    private val tips by lazy { getSharedPreferences("tips", MODE_PRIVATE) }
     private var ready = false
+    /** Sentences that came before the page could show them. */
+    private val waiting = ArrayList<String>()
     private var seen = false
     private var picking = false
+    /** The topic and the document on the screen, for when Android ends the app in the background. */
+    @Volatile private var at = ""
     private var backupWord: String? = null
     private var restoreFrom: Uri? = null
+    /** The page now open in the editor, small enough to redraw at once. */
+    private var draft: Pair<String, Bitmap>? = null
 
     // Life
 
@@ -52,8 +62,10 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setRecentsScreenshotEnabled(false)
+        applySettings()
         if (state == null) HandoutProvider.shot(this).delete()
         restoreFrom = state?.getString("restoreFrom")?.let(Uri::parse)
+        at = state?.getString("at").orEmpty()
 
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -61,9 +73,11 @@ class MainActivity : Activity() {
             settings.apply {
                 javaScriptEnabled = true
                 cacheMode = WebSettings.LOAD_NO_CACHE
+                // The app does its own zooming. Without this a short split screen leaves the whole page magnified.
+                setSupportZoom(false)
                 allowFileAccess = false
                 allowContentAccess = false
-                textZoom = (100 * resources.configuration.fontScale).toInt().coerceIn(85, 130)
+                textZoom = (100 * resources.configuration.fontScale).toInt().coerceIn(85, 200)
             }
             webViewClient = Pages()
             addJavascriptInterface(Bridge(), "Native")
@@ -95,6 +109,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("restoreFrom", restoreFrom?.toString())
+        out.putString("at", at)
     }
 
     override fun onStart() {
@@ -113,7 +128,13 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         tell("hide", null)
-        Session.leave(if (picking) Session.AWAY_PICKING else Session.AWAY)
+        draft = null
+        Session.leave(if (picking) Session.AWAY_PICKING else Session.away)
+    }
+
+    private fun applySettings() {
+        Session.load(this)
+        window.setFlags(if (Session.noShots) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onDestroy() {
@@ -129,6 +150,7 @@ class MainActivity : Activity() {
     }
 
     private fun tell(what: String, data: Any?) = runOnUiThread {
+        if (!ready && what == "say") waiting += data as String
         if (ready && !isDestroyed) web.evaluateJavascript(
             "App.on(${JSONObject.quote(what)},${if (data is String) JSONObject.quote(data) else data.toString()})", null
         )
@@ -138,9 +160,11 @@ class MainActivity : Activity() {
     private fun later(sorry: String, f: () -> Unit) = work.execute {
         try { f() } catch (e: Throwable) {
             tell("busy", false)
-            tell("say", if (e is OutOfMemoryError) "파일이 너무 커요." else sorry)
+            tell("say", if (e is OutOfMemoryError) "파일이 너무 커요." else if (full()) FULL else sorry)
         }
     }
+
+    private fun full() = noBackupFilesDir.usableSpace < LIMIT
 
     // Putting in
 
@@ -163,7 +187,7 @@ class MainActivity : Activity() {
             var got = 0
             var bad = 0
             var big = false
-            for (u in uris.take(50)) try {
+            for (u in uris) try {
                 val raw = contentResolver.openInputStream(u)!!.use { it.readNBytes(LIMIT + 1) }
                 if (raw.size > LIMIT) { big = true; bad++; continue }
                 if (raw.isEmpty()) throw IOException("empty")
@@ -173,7 +197,11 @@ class MainActivity : Activity() {
             after()
             tell("busy", false)
             if (got > 0) tell("taken", got)
-            if (bad > 0) tell("say", if (big) "50MB가 넘는 파일은 넣을 수 없어요." else "${bad}개는 읽지 못했어요.")
+            if (bad > 0) tell("say", when {
+                full() -> FULL
+                big -> "50MB가 넘는 파일은 넣을 수 없어요. ${bad}개가 빠졌어요."
+                else -> "${bad}개는 읽지 못해 빠졌어요."
+            })
         }
     }
 
@@ -197,6 +225,7 @@ class MainActivity : Activity() {
 
     @Deprecated("The framework way, so that the app needs no library")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        picking = false // a picker that covers only part of the screen never stops this one
         val word = backupWord
         if (code == BACKUP) backupWord = null
         if (result != RESULT_OK) {
@@ -217,7 +246,9 @@ class MainActivity : Activity() {
                     try {
                         val n = contentResolver.openOutputStream(to, "wt")!!.use { Backup.write(vault, word, it) }
                         contentResolver.openInputStream(to)!!.use { Backup.check(word, it.buffered()) }
+                        vault.backedUpNow()
                         tell("busy", false)
+                        tell("fresh", null)
                         tell("say", "서류 ${n}개를 백업했어요.")
                     } catch (e: Throwable) {
                         runCatching { DocumentsContract.deleteDocument(contentResolver, to) }
@@ -243,7 +274,14 @@ class MainActivity : Activity() {
                 .put("topics", JSONArray(v.topics.map(Vault::json)))
                 .put("docs", JSONArray(v.docs.map(Vault::json)))
                 .put("taken", JSONArray(v.unnamed.map(Vault::json)))
+                .put("bin", JSONArray(v.bin.map(Vault::json)))
+                .put("backup", v.backedUp)
+                .put("tips", JSONArray(tips.all.keys.toList()))
                 .put("restoring", restoreFrom != null)
+                .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks)
+                .put("secure", Session.secure(this@MainActivity))
+                .put("at", at)
+                .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
                 .toString()
         } catch (e: Exception) {
             JSONObject().put("broken", true).toString()
@@ -252,6 +290,26 @@ class MainActivity : Activity() {
         @JavascriptInterface fun unlock() = runOnUiThread { if (Session.open) tell("show", true) else ask() }
         @JavascriptInterface fun lock() { Session.lock(); tell("show", false) }
 
+        /** Only for a box that cannot be opened, so that a backup can be read into a new one. */
+        @JavascriptInterface fun startOver() = runOnUiThread {
+            Session.ask(this@MainActivity) { ok ->
+                if (ok) try { Vault.startOver(this@MainActivity); Session.unlock(); tell("show", true) }
+                catch (e: Exception) { tell("say", "새 보관함을 만들지 못했어요.") }
+            }
+        }
+
+        @JavascriptInterface fun set(name: String, value: String) = opened {
+            Session.settings(this@MainActivity).edit().apply {
+                when (name) {
+                    "away" -> putLong(name, value.toLong().coerceIn(0, 600_000))
+                    "lock", "noShots" -> putBoolean(name, value == "true")
+                }
+            }.apply()
+            Session.unlock() // whoever turns the lock on is already inside
+            Session.load(this@MainActivity)
+            runOnUiThread { applySettings() }
+        }
+
         @JavascriptInterface fun commit(items: String, topic: String) = opened {
             JSONArray(items).objects().forEach { vault.commit(it.getString("id"), it.getString("n"), topic) }
         }
@@ -259,9 +317,41 @@ class MainActivity : Activity() {
         @JavascriptInterface fun edit(id: String, name: String, topic: String, memo: String) =
             opened { vault.edit(id, name, topic, Vault.memoOf(JSONArray(memo))) }
         @JavascriptInterface fun pin(id: String, on: Boolean) = opened { vault.pin(id, on) }
-        @JavascriptInterface fun bin(id: String) = opened { vault.bin(id) }
-        @JavascriptInterface fun unbin(id: String) = opened { vault.unbin(id) }
-        @JavascriptInterface fun empty() { vault.drop(vault.binned()) }
+        @JavascriptInterface fun orderPins(s: String) = opened { vault.orderPins(ids(s)) }
+        @JavascriptInterface fun order(s: String) = opened { vault.order(ids(s)) }
+        @JavascriptInterface fun move(s: String, topic: String) = opened { vault.move(ids(s), topic) }
+        @JavascriptInterface fun bin(s: String) = opened { vault.bin(ids(s)) }
+        @JavascriptInterface fun unbin(s: String) = opened { vault.unbin(ids(s)) }
+
+        @JavascriptInterface fun at(s: String) { at = s }
+
+        /** A hint was read, so it does not show again. */
+        @JavascriptInterface fun tip(name: String) = tips.edit().putBoolean(name, true).apply()
+
+        @JavascriptInterface fun buzz(what: String) = runOnUiThread {
+            web.performHapticFeedback(when (what) {
+                "hold" -> HapticFeedbackConstants.LONG_PRESS
+                "done" -> HapticFeedbackConstants.CONFIRM
+                else -> HapticFeedbackConstants.CLOCK_TICK
+            })
+        }
+
+        /** [s] is {"0":{"s":[steps],"c":"color"}}, by page. */
+        @JavascriptInterface fun editSave(id: String, s: String) = opened {
+            val d = vault.doc(id) ?: return@opened
+            val o = JSONObject(s)
+            val pages = o.keys().asSequence().associate { it.toInt() to Edit.of(o.getJSONObject(it)) }.filterValues { !it.empty }
+            tell("busy", true)
+            later("고친 것을 저장하지 못했어요. 원래 서류는 그대로예요.") {
+                if (pages.isNotEmpty()) vault.replace(id, Edit.save(vault.bytes(id), d, pages))
+                draft = null
+                tell("busy", false)
+                tell("edited", id)
+            }
+        }
+        @JavascriptInterface fun editStop() { draft = null }
+        @JavascriptInterface fun revert(id: String) = opened { vault.revert(id) }
+
         @JavascriptInterface fun topics(s: String) = opened { vault.setTopics(JSONArray(s).objects().map(Vault::topicOf)) }
 
         @JavascriptInterface fun pick(how: String) = when (how) {
@@ -270,7 +360,8 @@ class MainActivity : Activity() {
                 i.clipData = ClipData.newRawUri("", HandoutProvider.SHOT)
                 launch(CAMERA, i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION))
             }
-            "photos" -> launch(PICK, Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*").putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 30))
+            "photos" -> launch(PICK, Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+                .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(100, MediaStore.getPickImagesMaxLimit())))
             else -> launch(PICK, Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true))
         }
@@ -292,6 +383,13 @@ class MainActivity : Activity() {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             return Intent.createChooser(i, null)
                 .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(packageName, MainActivity::class.java.name)))
+        }
+
+        /** For what this app cannot show: a locked PDF, a Hangul file. */
+        @JavascriptInterface fun openWith(id: String) = opened {
+            val d = live(JSONArray(listOf(id)).toString()).single()
+            val i = Intent(Intent.ACTION_VIEW).setDataAndType(HandoutProvider.file(d), d.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runOnUiThread { runCatching { startActivity(i) }.onFailure { tell("say", "이 파일을 여는 앱이 폰에 없어요.") } }
         }
 
         /** "picture", "page" (the first page of a PDF, as a picture) or "file" (few apps take these). */
@@ -320,7 +418,7 @@ class MainActivity : Activity() {
                     }
                     val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw IOException()
                     try {
-                        contentResolver.openOutputStream(u)!!.use { o -> vault.open(d.id).use { it.copyTo(o) } }
+                        contentResolver.openOutputStream(u)!!.use { o -> o.write(vault.outgoing(d.id)) }
                         contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                     } catch (e: Throwable) { contentResolver.delete(u, null, null); throw e }
                 }
@@ -378,13 +476,16 @@ class MainActivity : Activity() {
                     "index.html" -> reply("text/html", assets.open("index.html").readBytes())
                     "app.css" -> reply("text/css", assets.open("app.css").readBytes())
                     "app.js" -> reply("text/javascript", assets.open("app.js").readBytes())
+                    "touch.js" -> reply("text/javascript", assets.open("touch.js").readBytes())
+                    "edit.js" -> reply("text/javascript", assets.open("edit.js").readBytes())
                     "t" -> if (Session.open) reply("image/jpeg", vault.thumb(p[1])!!) else none()
+                    "e" -> if (Session.open) reply("image/jpeg", preview(p[1], p[2].toInt(), url.getQueryParameter("s"))) else none()
                     "p" -> {
                         val d = vault.doc(p[1])!!
                         when {
                             !Session.open -> none()
                             d.mime.startsWith("image/") -> reply(d.mime, vault.bytes(d.id))
-                            else -> reply("image/jpeg", Pictures.render(vault.bytes(d.id), p[2].toInt(), 2000).jpg)
+                            else -> reply("image/jpeg", Pictures.render(vault.bytes(d.id), p[3].toInt(), 2000).jpg)
                         }
                     }
                     else -> none()
@@ -392,11 +493,23 @@ class MainActivity : Activity() {
             } catch (e: Throwable) { none() }
         }
 
+        /** /e/ID/PAGE?s=EDIT: the page as it would be saved, but small. */
+        private fun preview(id: String, page: Int, s: String?): ByteArray {
+            val d = vault.doc(id)!!
+            val name = "${d.blob}/$page"
+            val base = draft?.takeIf { it.first == name }?.second ?: vault.bytes(id).let { raw ->
+                if (d.mime == "application/pdf") Pictures.page(raw, page, PREVIEW).bitmap else Pictures.decode(raw, PREVIEW)
+            }.also { draft = name to it }
+            return Pictures.jpg(Edit.of(s?.let(::JSONObject)).on(base), 85)
+        }
+
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
 
         override fun onPageFinished(v: WebView, url: String) {
             ready = true
             tell("show", Session.open)
+            waiting.forEach { tell("say", it) }
+            waiting.clear()
         }
 
         override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean {
@@ -409,6 +522,8 @@ class MainActivity : Activity() {
     private companion object {
         const val HOME = "https://box.local"
         const val LIMIT = 50 * 1024 * 1024
+        const val PREVIEW = 1500
+        const val FULL = "폰의 저장 공간이 모자라요. 자리를 비운 뒤 다시 해 주세요."
         const val CAMERA = 1
         const val PICK = 2
         const val BACKUP = 3

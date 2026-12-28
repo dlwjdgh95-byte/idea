@@ -35,9 +35,8 @@ object Backup {
         ZipOutputStream(Seal.Out(key(password, salt, rounds), MAGIC, to)).use { z ->
             z.setLevel(Deflater.NO_COMPRESSION)
             z.putNextEntry(ZipEntry("list")); z.write(list.toString().toByteArray()); z.closeEntry()
-            for (d in docs) {
-                z.putNextEntry(ZipEntry(d.id)); v.open(d.id).use { it.copyTo(z) }; z.closeEntry()
-                if (d.thumb) { z.putNextEntry(ZipEntry(d.id + ".t")); z.write(v.thumb(d.id)!!); z.closeEntry() }
+            for (name in docs.flatMap { d -> d.blobs.flatMap { it.names } }) {
+                z.putNextEntry(ZipEntry(name)); v.blob(name).use { it.copyTo(z) }; z.closeEntry()
             }
         }
         return docs.size

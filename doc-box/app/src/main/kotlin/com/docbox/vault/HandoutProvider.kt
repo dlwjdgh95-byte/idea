@@ -54,7 +54,7 @@ class HandoutProvider : ContentProvider() {
         val c = context!!
         return when (uri.pathSegments.firstOrNull()) {
             "shot" -> ParcelFileDescriptor.open(shot(c), ParcelFileDescriptor.parseMode(mode))
-            "file" -> if (mode == "r") give(c, Vault.get(c).bytes(doc(uri).id)) else throw FileNotFoundException()
+            "file" -> if (mode == "r") give(c, Vault.get(c).outgoing(doc(uri).id)) else throw FileNotFoundException()
             "page" -> if (mode == "r") give(c, firstPage(c, doc(uri))) else throw FileNotFoundException()
             else -> throw FileNotFoundException()
         }

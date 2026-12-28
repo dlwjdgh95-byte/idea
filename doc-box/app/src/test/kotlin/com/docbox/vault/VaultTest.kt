@@ -45,7 +45,10 @@ class VaultTest {
     private lateinit var v: Vault
 
     @Before fun open() { dir = tmp.newFolder("a"); v = Vault(dir, PlainWrap) }
-    @After fun close() { Vault.set(null); Session.lock() }
+    @After fun close() { Vault.set(null); locks(false) }
+
+    private val app get() = org.robolectric.RuntimeEnvironment.getApplication()
+    private fun locks(on: Boolean) { Session.settings(app).edit().putBoolean("lock", on).commit(); Session.load(app); Session.lock() }
 
     private fun png(): ByteArray = ByteArrayOutputStream().also {
         Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
@@ -109,15 +112,165 @@ class VaultTest {
         assertNotNull(v.thumb(d.id))
     }
 
-    @Test fun `a deleted document comes back, or is gone for good after a restart`() {
-        val a = put("a.txt", "a".toByteArray())
+    @Test fun `a deleted document waits 30 days, through restarts, and then is gone`() {
+        val a = put("a.txt", "a".toByteArray(), topic = 1)
         val b = put("b.txt", "b".toByteArray())
-        v.bin(a.id); assertEquals(1, v.docs.size)
-        v.unbin(a.id); assertEquals(2, v.docs.size)
-        v.bin(b.id)
+        v.bin(listOf(a.id, b.id)); assertEquals(0, v.docs.size)
         val again = Vault(dir, PlainWrap)
-        assertEquals(listOf(a.id), again.docs.map { it.id })
+        assertEquals(2, again.bin.size)
+        again.setTopics(again.topics.filter { it.id != a.topic }) // its topic went away meanwhile
+        again.unbin(listOf(a.id))
+        assertEquals(again.topics[0].id, again.docs.single().topic)
+        again.sweep(System.currentTimeMillis() + Vault.KEEP - 60_000); assertEquals(1, again.bin.size)
+        again.sweep(System.currentTimeMillis() + Vault.KEEP + 60_000); assertEquals(0, again.bin.size)
         assertFalse(File(dir, "files/${b.id}").exists())
+        assertArrayEquals("a".toByteArray(), again.bytes(a.id))
+    }
+
+    @Test fun `the order of documents, pinned ones and topics lasts, also in a backup`() {
+        val (a, b, c) = listOf("a", "b", "c").map { put("$it.txt", it.toByteArray()) }
+        val other = put("x.txt", "x".toByteArray(), topic = 1)
+        assertEquals(listOf(other, c, b, a).map { it.id }, v.docs.map { it.id })
+        v.order(listOf(a.id, c.id, b.id))
+        assertEquals(listOf(other, a, c, b).map { it.id }, v.docs.map { it.id })
+        listOf(a, b, c).forEach { v.pin(it.id, true) }
+        assertEquals(listOf("a", "b", "c"), v.pinned.map { it.name })
+        v.orderPins(listOf(c.id, a.id, b.id))
+        v.setTopics(v.topics.reversed())
+        val names = v.topics.map { it.name }
+        val far = Vault(tmp.newFolder("far"), PlainWrap).also { Backup.read(it, "password", ByteArrayInputStream(backup("password"))) }
+        for (x in listOf(Vault(dir, PlainWrap), far)) {
+            assertEquals(listOf("c", "a", "b"), x.pinned.map { it.name })
+            assertEquals(listOf("x", "a", "c", "b"), x.docs.map { it.name })
+        }
+        assertEquals(names, Vault(dir, PlainWrap).topics.map { it.name })
+    }
+
+    @Test fun `an edit keeps the original, and only the original, until it is taken back`() {
+        val d = put("a.png", png())
+        val first = v.bytes(d.id)
+        fun size() = File(dir, "files").listFiles()!!.size
+        v.replace(d.id, Edit.save(v.bytes(d.id), v.doc(d.id)!!, mapOf(0 to Edit(listOf(step("turn")), ""))))
+        val once = v.doc(d.id)!!
+        assertEquals(40 to 30, once.w to once.h)
+        v.replace(d.id, Edit.save(v.bytes(d.id), once, mapOf(0 to Edit(listOf(step("crop", 0, 0, .5, 1)), ""))))
+        assertEquals(4, size()) // two files, each with its small picture
+        assertEquals(20 to 30, v.doc(d.id)!!.let { it.w to it.h })
+        val far = Vault(tmp.newFolder("far"), PlainWrap).also { Backup.read(it, "password", ByteArrayInputStream(backup("password"))) }
+        for (x in listOf(far, Vault(dir, PlainWrap).also { v = it })) {
+            assertEquals(20, x.doc(d.id)!!.w)
+            x.revert(d.id)
+            assertArrayEquals(first, x.bytes(d.id))
+            assertNull(x.doc(d.id)!!.orig)
+        }
+        assertEquals(2, size())
+    }
+
+    private fun step(vararg a: Any) = a.toList()
+
+    @Test fun `what is covered is black in the file, and colors stay inside the frame`() {
+        val d = put("a.png", png())
+        val l = Edit.save(v.bytes(d.id), d, mapOf(0 to Edit(listOf(step("hide", 0, 0, 1, .5)), "gray")))
+        val b = Pictures.decode(l.bytes, 4000)
+        assertEquals(Color.BLACK, b.getPixel(15, 5))
+        val p = b.getPixel(15, 35)
+        assertTrue(Color.red(p) == Color.green(p) && Color.red(p) in 30..220)
+        assertEquals("image/png", l.mime)
+    }
+
+    @Test fun `flattening pulls the chosen corners to the edges`() {
+        val src = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+            android.graphics.Canvas(this).drawRect(20f, 20f, 80f, 80f, android.graphics.Paint().apply { color = Color.BLUE })
+        }
+        val b = Edit(listOf(step("flat", .2, .2, .8, .2, .8, .8, .2, .8)), "").on(src)
+        assertEquals(60, b.width)
+        for ((x, y) in listOf(2 to 2, 57 to 2, 57 to 57, 2 to 57, 30 to 30)) assertEquals(Color.BLUE, b.getPixel(x, y))
+    }
+
+    // Version 1.0. The folder was written by that version, with made-up documents.
+
+    private fun old(): File = tmp.newFolder("v1").also { File(javaClass.getResource("/box-v1/box")!!.toURI()).copyRecursively(it, true) }
+
+    private fun checkOld(x: Vault) {
+        assertEquals(setOf("여권 사진", "등본", "통장"), x.docs.map { it.name }.toSet())
+        assertEquals("여권 사진", x.pinned.single().name)
+        assertEquals(listOf("번호" to "M00000000"), x.docs.single { it.name == "등본" }.memo)
+        assertEquals("가짜 등본", String(x.bytes(x.docs.single { it.name == "등본" }.id)))
+        x.docs.filter { it.thumb }.forEach { assertNotNull(x.thumb(it.id)); assertTrue(x.bytes(it.id).size.toLong() == it.size) }
+    }
+
+    @Test fun `a box and a backup of version 1 open as they were`() {
+        val box = old()
+        val x = Vault(box, PlainWrap)
+        checkOld(x)
+        x.edit(x.docs[0].id, "새 이름", x.docs[0].topic, x.docs[0].memo)
+        assertEquals("새 이름", Vault(box, PlainWrap).docs[0].name)
+        val fresh = Vault(tmp.newFolder("fresh"), PlainWrap)
+        assertEquals(3, javaClass.getResourceAsStream("/box-v1/backup.docbox")!!.use { Backup.read(fresh, "password", it) })
+        checkOld(fresh)
+    }
+
+    // Damage
+
+    @Test fun `a damaged list is rebuilt from the one before it and from the files`() {
+        val a = put("여권.png", png(), topic = 1)
+        v.edit(a.id, "여권", a.topic, listOf("번호" to "1"))
+        val b = v.take(png(), "b.png", null) // the newest change is in the damaged list only
+        val f = File(dir, "list")
+        f.writeBytes(f.readBytes().also { it[60] = (it[60] + 1).toByte() })
+        val x = Vault(dir, PlainWrap)
+        assertEquals("1", x.doc(a.id)!!.memo[0].second)
+        assertEquals("되찾은 서류 1", x.doc(b.id)!!.name)
+        assertNotNull(x.thumb(b.id))
+        assertEquals(2, Vault(dir, PlainWrap).docs.size)
+        assertTrue(File(dir, "list.bad").exists())
+    }
+
+    @Test fun `with both lists gone the files still come back`() {
+        val a = put("a.png", png())
+        listOf("list", "list.before").forEach { File(dir, it).writeBytes(ByteArray(10)) }
+        val x = Vault(dir, PlainWrap)
+        assertEquals(listOf(a.id), x.docs.map { it.id })
+        assertArrayEquals(v.bytes(a.id), x.bytes(a.id))
+    }
+
+    // Names and places
+
+    @Test fun `only a real ending is taken off a name`() {
+        val want = mapOf(
+            "여권 No.1 사본" to "여권 No.1 사본", "2026.12 계약서" to "2026.12 계약서", "계약 2026.12" to "계약 2026.12",
+            "등본.pdf" to "등본", "표.xlsx" to "표", ".hidden" to ".hidden"
+        )
+        for ((given, name) in want) assertEquals(name, v.take("x".toByteArray(), given, null).name)
+    }
+
+    @Test fun `the place a photo was taken stays in the box`() {
+        for (small in listOf(true, false)) {
+            fun n(v: Int, size: Int) = (0 until size).map { (v shr 8 * if (small) it else size - 1 - it).toByte() }
+            fun tag(id: Int, type: Int, count: Int, value: List<Byte>) = n(id, 2) + n(type, 2) + n(count, 4) + value + List(4 - value.size) { 0.toByte() }
+            val head = (if (small) "II" else "MM").toByteArray().toList() + n(42, 2) + n(8, 4)
+            // Orientation 6 and a pointer to the place, whose latitude is three fractions after its own list.
+            val tiff = head + n(2, 2) + tag(0x112, 3, 1, n(6, 2)) + tag(0x8825, 4, 1, n(38, 4)) + n(0, 4) +
+                n(2, 2) + tag(1, 2, 2, listOf('N'.code.toByte(), 0)) + tag(2, 5, 3, n(68, 4)) + n(0, 4) +
+                listOf(37, 1, 33, 1, 59, 1).flatMap { n(it, 4) }
+            val app1 = "Exif\u0000\u0000".toByteArray().toList() + tiff
+            val plain = ByteArrayOutputStream().also { Bitmap.createBitmap(30, 20, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+            val text = "http://ns.adobe.com/xap/1.0/\u0000<x exif:GPSLatitude=\"37,33.9N\" a='1'><exif:GPSLongitude>126,58E</exif:GPSLongitude></x>".toByteArray()
+            fun part(b: ByteArray) = byteArrayOf(-1, 0xE1.toByte(), ((b.size + 2) shr 8).toByte(), (b.size + 2).toByte()) + b
+            val raw = plain.copyOf(2) + part(app1.toByteArray()) + part(text) + plain.copyOfRange(2, plain.size)
+            val d = put("p.jpg", raw)
+            assertArrayEquals("the box keeps the file as it came", raw, v.bytes(d.id))
+            val out = v.outgoing(d.id)
+            assertEquals(raw.size, out.size)
+            val at = 2 + 4 + 6
+            assertTrue("the place is blank", out.slice(at + 38 until at + tiff.size).all { it == 0.toByte() })
+            assertEquals("the rest is untouched", raw.slice(0 until at + 38), out.slice(0 until at + 38))
+            val s = String(out, Charsets.ISO_8859_1)
+            assertFalse("37,33" in s || "126,58" in s)
+            assertTrue("a='1'" in s && "</exif:GPSLongitude>" in s)
+            assertArrayEquals(plain.copyOfRange(2, plain.size), out.copyOfRange(out.size - plain.size + 2, out.size))
+        }
     }
 
     @Test fun `a file that was read but not named yet waits through a restart`() {
@@ -210,8 +363,10 @@ class VaultTest {
         return Robolectric.buildContentProvider(PickerProvider::class.java).create(info).get()
     }
 
-    @Test fun `the picker shows the box but no list while it is locked`() {
+    @Test fun `the picker asks nothing, unless a lock was turned on`() {
         put("a.txt", "a".toByteArray())
+        assertEquals(v.topics.size, picker().queryChildDocuments("top", null, null as String?).count)
+        locks(true)
         val p = picker()
         assertEquals(1, p.queryRoots(null).count)
         assertThrows(AuthenticationRequiredException::class.java) { p.queryChildDocuments("top", null, null as String?) }
@@ -223,7 +378,6 @@ class VaultTest {
         put("b.txt", "b".toByteArray(), topic = 1)
         val hidden = v.take("n".toByteArray(), "n.txt", null)
         val p = picker()
-        Session.unlock()
         fun names(id: String) = p.queryChildDocuments(id, null, null as String?).use { c ->
             generateSequence { if (c.moveToNext()) c.getString(c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)) else null }.toList()
         }

@@ -20,7 +20,11 @@ import java.io.FileNotFoundException
  * button that opens [UnlockActivity] in place of the list.
  */
 class PickerProvider : DocumentsProvider() {
-    override fun onCreate() = true
+    /** Runs whenever the process starts, before anything else of the app. */
+    override fun onCreate(): Boolean {
+        Session.load(context!!)
+        return true
+    }
 
     private val vault get() = Vault.get(context!!)
 
@@ -68,7 +72,7 @@ class PickerProvider : DocumentsProvider() {
         needOpen()
         return MatrixCursor(cols ?: DOC).apply {
             if (parent == TOP) {
-                vault.docs.filter { it.pin }.forEach { file(it) }
+                vault.pinned.forEach { file(it) }
                 vault.topics.forEach { folder("t:" + it.id, it.name) }
             } else {
                 vault.docs.filter { "t:" + it.topic == parent }.forEach { file(it) }
@@ -82,7 +86,7 @@ class PickerProvider : DocumentsProvider() {
     /** Only the picker, or an app the user already gave this file to, gets here; the system checks that. */
     override fun openDocument(id: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         if (mode != "r") throw FileNotFoundException("read only")
-        return HandoutProvider.give(context!!, vault.bytes(find(id).id))
+        return HandoutProvider.give(context!!, vault.outgoing(find(id).id))
     }
 
     override fun openDocumentThumbnail(id: String, size: Point?, signal: CancellationSignal?): AssetFileDescriptor {

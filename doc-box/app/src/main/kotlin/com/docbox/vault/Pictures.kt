@@ -25,9 +25,9 @@ object Pictures {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
         if (o.outWidth > 0) runCatching { return image(raw, o.outMimeType ?: "") }
-        val ext = name.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(8)
-        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: claimed?.takeIf { '*' !in it } ?: "application/octet-stream"
+        val types = android.webkit.MimeTypeMap.getSingleton()
+        val ext = Vault.extOf(name).lowercase().ifEmpty { types.getExtensionFromMimeType(claimed).orEmpty() }
+        val mime = types.getMimeTypeFromExtension(ext) ?: claimed?.takeIf { '*' !in it } ?: "application/octet-stream"
         return Looked(raw, mime, ext.ifEmpty { "bin" }, 0, 210, 297, null)
     }
 
@@ -43,7 +43,7 @@ object Pictures {
         }
     }
 
-    private fun decode(raw: ByteArray, longest: Int): Bitmap =
+    fun decode(raw: ByteArray, longest: Int): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(raw))) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val big = maxOf(info.size.width, info.size.height)
@@ -60,7 +60,10 @@ object Pictures {
 
     class Page(val jpg: ByteArray, val pages: Int, val w: Int, val h: Int)
 
-    fun render(pdf: ByteArray, n: Int, longest: Int): Page = memory(pdf).use { fd ->
+    /** One page as a picture. [scale] is pixels per point of the page. */
+    class Drawn(val bitmap: Bitmap, val pages: Int, val scale: Float)
+
+    fun page(pdf: ByteArray, n: Int, longest: Int): Drawn = memory(pdf).use { fd ->
         PdfRenderer(fd).use { doc ->
             doc.openPage(n).use { p ->
                 val k = longest.toFloat() / maxOf(p.width, p.height)
@@ -69,10 +72,13 @@ object Pictures {
                 )
                 b.eraseColor(Color.WHITE)
                 p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                Page(jpg(b, 88), doc.pageCount, b.width, b.height)
+                Drawn(b, doc.pageCount, k)
             }
         }
     }
+
+    fun render(pdf: ByteArray, n: Int, longest: Int): Page =
+        page(pdf, n, longest).let { Page(jpg(it.bitmap, 88), it.pages, it.bitmap.width, it.bitmap.height) }
 
     /** PdfRenderer wants a real file; this one exists only in memory, never on disk. */
     private fun memory(bytes: ByteArray): ParcelFileDescriptor {
@@ -87,7 +93,7 @@ object Pictures {
     }
 
     /** JPG has no see-through parts, so a transparent signature goes on white. */
-    private fun jpg(b: Bitmap, quality: Int): ByteArray {
+    fun jpg(b: Bitmap, quality: Int): ByteArray {
         val flat = if (!b.hasAlpha()) b else Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888).also {
             it.eraseColor(Color.WHITE)
             Canvas(it).drawBitmap(b, 0f, 0f, null)

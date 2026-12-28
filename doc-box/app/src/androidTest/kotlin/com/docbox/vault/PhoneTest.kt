@@ -39,7 +39,7 @@ class PhoneTest {
         Vault.set(v)
     }
 
-    @After fun close() { Vault.set(null); Session.lock(); dir.deleteRecursively() }
+    @After fun close() { Vault.set(null); dir.deleteRecursively() }
 
     private fun pdf(pages: Int) = ByteArrayOutputStream().also { o ->
         val d = PdfDocument()
@@ -111,7 +111,6 @@ class PhoneTest {
             val d = put("여권.jpg", b)
             val children = DocumentsContract.buildChildDocumentsUri("com.docbox.vault.documents", "t:" + v.topics[0].id)
             assertThrows(SecurityException::class.java) { c.contentResolver.query(children, null, null, null, null) }
-            Session.unlock()
             c.contentResolver.query(children, null, null, null, null)!!.use { assertEquals(1, it.count) }
             val one = DocumentsContract.buildDocumentUri("com.docbox.vault.documents", "d:" + d.id)
             assertArrayEquals(b, c.contentResolver.openInputStream(one)!!.use { it.readBytes() })
