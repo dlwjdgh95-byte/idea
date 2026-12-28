@@ -140,7 +140,6 @@ class Evidence:
 class Group:
     best_grade: Grade
     primary: bool
-    urls: tuple[str, ...]
     # False only when every member was opened and its quote could not be confirmed
     # (checked starts with "unchecked"). "" means no source check ran, e.g. in tests.
     confirmed: bool = True
@@ -300,7 +299,6 @@ def independent_groups(evidence: list[Evidence]) -> list[Group]:
         Group(
             best_grade="A" if any(e.grade == "A" for e in members) else "B",
             primary=any(e.primary and e.grade == "A" for e in members),
-            urls=tuple(e.url for e in members),
             confirmed=not all(e.checked.startswith("unchecked") for e in members),
             shown=any(_shown(e) for e in members),
         )
