@@ -110,11 +110,19 @@ class PhoneTest {
             val b = picture(Bitmap.CompressFormat.JPEG)
             val d = put("여권.jpg", b)
             val children = DocumentsContract.buildChildDocumentsUri("com.docbox.vault.documents", "t:" + v.topics[0].id)
+            locks(true)
             assertThrows(SecurityException::class.java) { c.contentResolver.query(children, null, null, null, null) }
+            locks(false)
             c.contentResolver.query(children, null, null, null, null)!!.use { assertEquals(1, it.count) }
             val one = DocumentsContract.buildDocumentUri("com.docbox.vault.documents", "d:" + d.id)
             assertArrayEquals(b, c.contentResolver.openInputStream(one)!!.use { it.readBytes() })
-        } finally { ui.uiAutomation.dropShellPermissionIdentity() }
+        } finally { locks(false); ui.uiAutomation.dropShellPermissionIdentity() }
+    }
+
+    private fun locks(on: Boolean) {
+        Session.settings(c).edit().putBoolean("lock", on).commit()
+        Session.load(c)
+        Session.lock()
     }
 
     @Test fun backupComesBack() {
