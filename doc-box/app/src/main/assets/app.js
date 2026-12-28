@@ -156,7 +156,7 @@ const holder = t => {
   return `<button class="holder" style="--c:${t.c}" data-a="topic" data-t="${t.id}" data-hold="topic" data-id="${t.id}"><span class="film ${a.length ? '' : 'none'}">${inside}<i></i><b>${esc(t.n)}</b></span><span class="n">${a.length ? a.length + '개' : ''}</span></button>`;
 };
 
-const quick = d => `<article class="q" data-hold="doc" data-id="${d.id}"><button class="pic" data-a="doc" data-id="${d.id}" aria-label="${esc(d.n)} 열기">${img(d)}</button><span class="nm">${esc(d.n)}</span>${acts(d, 'acts')}</article>`;
+const quick = d => `<article class="q" data-hold="doc" data-id="${d.id}"><button class="pic" data-a="doc" data-id="${d.id}" aria-label="${esc(d.n)} 열기"><span class="im">${img(d)}</span><span class="nm">${esc(d.n)}</span></button>${acts(d, 'acts')}</article>`;
 
 const values = d => d.m.map(([k, v], i) => `<div class="val"><button data-a="text" data-id="${d.id}" data-i="${i}" aria-label="${esc(k || v)} 복사"><span>${k ? `<small>${esc(k)}</small>` : ''}<b>${esc(v)}</b></span>${ic('copy')}</button>${
   forms(v).map((f, j) => `<button class="tag" data-a="text" data-id="${d.id}" data-i="${i}" data-j="${j}" aria-label="${esc(f)} 복사">${esc(f)}${ic('copy')}</button>`).join('')}</div>`).join('');
@@ -307,7 +307,7 @@ function docMenu(d, held) {
   const id = `data-id="${d.id}"`, home = !topic && !query;
   const more = (d.pages > 1 ? mi('sheets', 'pages', '쪽 순서', id) : '') + (d.o ? mi('revert', 'again', '원본으로', id) : '')
     + (d.pages && d.mime.startsWith('image/') ? '' : mi('openwith', 'out', '다른 앱으로 열기', id));
-  return (held ? d.m : []).slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${esc(k || '정보')}<small>${esc(v)}</small></span></button>`).join('')
+  return (held ? d.m : []).slice(0, 5).map(([k, v], i) => `<button role="menuitem" class="mv" data-a="text" ${id} data-i="${i}">${ic('copy')}<span>${k ? `${esc(k)}<small>${esc(v)}</small>` : esc(v)}</span></button>`).join('')
     + mi('values', 'pen', d.m.length ? '정보 고치기' : '정보 적기', id)
     + (d.pages ? mi('editor', 'tune', '편집', id) : '')
     + (d.x ? mi('words', 'text', '글자', id) : '')
@@ -424,8 +424,8 @@ function dismiss() {
 const over = open => { if (form?.again) { form.up = under; under = form; } open(); };
 
 const item = (a, i, t, s = '') => `<button class="src" data-a="${a}">${ic(i)}<span>${t}${s ? `<small>${s}</small>` : ''}</span></button>`;
-const chipsIn = (on, all = topics) => all.map(t => `<button style="--c:${t.c}" data-a="ftopic" data-t="${t.id}" ${all === topics ? `data-hold="chip" data-id="${t.id}"` : ''} aria-pressed="${t.id === on}">${esc(t.n)}</button>`).join('') + (all === topics ? `<button class="plus" data-a="newtopic" aria-label="주제 더하기">${ic('plus')}</button>` : '');
-const chips = (on, label = '주제', all = topics) => `<label id="tl">${label}</label><div class="chips ${all === topics ? 'all' : ''}" ${all === topics ? 'data-sort="topics"' : ''} role="group" aria-labelledby="tl">${chipsIn(on, all)}</div>`;
+const chipsIn = (on, all = topics, plus = all === topics) => all.map(t => `<button style="--c:${t.c}" data-a="ftopic" data-t="${t.id}" ${all === topics ? `data-hold="chip" data-id="${t.id}"` : ''} aria-pressed="${t.id === on}">${esc(t.n)}</button>`).join('') + (plus ? `<button class="plus" data-a="newtopic" aria-label="주제 더하기">${ic('plus')}</button>` : '');
+const chips = (on, label = '주제', all = topics, plus) => `<label id="tl">${label}</label><div class="chips ${all === topics ? 'all' : ''}" ${all === topics ? 'data-sort="topics"' : ''} role="group" aria-labelledby="tl">${chipsIn(on, all, plus)}</div>`;
 const chipMenu = t => mi('topicedit', 'tag', '이름·색', `data-t="${t.id}"`) + steps('topics', t.id) + (topics.length > 1 ? mi('topicdel', 'bin', '지우기', `data-t="${t.id}"`) : '');
 
 const addSheet = () => sheet(`<h2>넣기</h2><div class="from">${[['cam', 'cam', '카메라'], ['photos', 'img', '갤러리'], ['files', 'file', '파일']].map(([a, i, l]) => `<button data-a="${a}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`);
@@ -502,6 +502,12 @@ function showNew(f, moved) {
 }
 const sameTopic = f => { const a = new Set(outOf(f).map(r => topicOf(f, r.g))); return a.size === 1 ? [...a][0] : ''; };
 /** Gives a topic to the document that asked for it, or to all of them. */
+/** Of documents that become one, a name written by hand is the one to keep. */
+function keepName(f, to, from) {
+  const g = from.find(x => f.info[x].typed && f.info[x].n.trim());
+  if (g && !f.info[to].typed) Object.assign(f.info[to], { n: f.info[g].n, typed: true });
+}
+
 function topicTo(f, id) {
   if (f.ask) Object.assign(f.info[f.ask], { t: id, own: true });
   else { f.t = id; f.own = true; Object.values(f.info).forEach(x => { x.t = ''; x.own = true; }); }
@@ -655,6 +661,14 @@ function throwAway(a) {
 }
 
 /** More pages for what is being put in, or something new. */
+/** 으로 after a final consonant other than ㄹ, else 로. */
+const toward = w => { const c = w.charCodeAt(w.length - 1) - 0xac00, end = c >= 0 && c < 11172 ? c % 28 : 0; return end && end !== 8 ? '으로' : '로'; };
+
+/** Where the chosen ones go. A topic made on the way is taken at once. */
+function moveForm(f = { kind: 'move', again: () => moveForm(f), topicTo: id => { f.t = id; } }) {
+  sheet(`<h2>${sel.size}개 옮기기</h2>${chips(f.t, '옮길 주제', topics.filter(t => t.id !== topic), true)}<button class="btn w" data-a="mgo" ${f.t ? '' : 'disabled'}>옮기기</button>`, f);
+}
+
 const fetchMore = how => { if (form?.kind !== 'new') shut(); Phone.pick(how); };
 const DO = {
   unlock: () => Phone.unlock(),
@@ -699,6 +713,7 @@ const DO = {
   flink: b => {
     const f = form, i = +b.dataset.i, [x, y] = [f.of[f.order[i]], f.of[f.order[i + 1]]];
     f.linked = f.dirty = true;
+    if (x !== y) keepName(f, x, [x, y]);
     if (x !== y) f.order.forEach(id => { if (f.of[id] === y) f.of[id] = x; });
     else { f.info[++f.n] = { ...f.info[x], n: '', typed: false }; f.order.slice(i + 1).forEach(id => { if (f.of[id] === x) f.of[id] = f.n; }); }
     Phone.buzz('tick'); f.show(); guess();
@@ -726,6 +741,7 @@ const DO = {
     const f = form, one = b.dataset.v === '1', g = f.of[f.order.find(id => raw(id).pages)];
     f.linked = f.dirty = true;
     if (one) { const rest = f.order.filter(id => !raw(id).pages); f.order = [...f.order.filter(id => raw(id).pages), ...rest]; }
+    if (one) keepName(f, g, f.order.map(id => f.of[id]));
     f.order.forEach((id, i) => { if (!raw(id).pages) return; if (one) f.of[id] = g; else if (i && f.order.slice(0, i).some(x => f.of[x] === f.of[id])) { f.info[++f.n] = { ...f.info[f.of[id]], n: '', typed: false }; f.of[id] = f.n; } });
     f.show(); guess();
   },
@@ -737,8 +753,8 @@ const DO = {
   allwords: (b, d) => { Phone.copyText(d.x.replaceAll('\t', ' ')); toast('모두 복사됨'); },
   fyes: (b, d) => { Phone.edit(d.id, d.n, d.t, JSON.stringify([...d.m, ...Read.offer(d).map(([k, v]) => [k, v])])); Phone.buzz('done'); refresh(); },
   fno: (b, d) => { Phone.tip('no' + d.k); tips.push('no' + d.k); valsAgain(d); toast('치움', () => { Phone.untip('no' + d.k); refresh(); }); },
-  mmove: () => { const rest = topics.filter(t => t.id !== topic); if (rest.length) sheet(`<h2>${sel.size}개 옮기기</h2>${chips('', '옮길 주제', rest)}<button class="btn w" data-a="mgo" disabled>옮기기</button>`, { kind: 'move' }); else toast('다른 주제가 없어요'); },
-  mgo: () => { const a = chosen(), from = topic, to = form.t; Phone.move(ids(a), to); sel = null; shut(); go(0, refresh); toast(`‘${tp(to).n}’로 옮김`, () => { Phone.move(ids(a), from); go(0, refresh); }); },
+  mmove: () => moveForm(),
+  mgo: () => { const a = chosen(), from = topic, to = form.t; Phone.move(ids(a), to); sel = null; shut(); go(0, refresh); toast(`‘${tp(to).n}’${toward(tp(to).n)} 옮김`, () => { Phone.move(ids(a), from); go(0, refresh); }); },
   pin: (b, d) => { const on = !d.pin; Phone.pin(d.id, on); refresh(); toast(on ? '첫 화면에 고정됨' : '고정 풀림'); },
   step: b => {
     const { s, w, id } = b.dataset, a = (s === 'topics' ? topics : s === 'pins' ? pinned() : inTopic(topic)).map(x => x.id), i = a.indexOf(id);

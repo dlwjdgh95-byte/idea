@@ -95,7 +95,7 @@ const Edit = {
   corners() { const a = Phone.corners(Edit.d.id, Edit.page, JSON.stringify(Edit.now())); return a ? JSON.parse(a) : [.1, .1, .9, .1, .9, .9, .1, .9]; },
   tools() {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
-    $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.tool;
+    $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.touched;
     $('[data-a=esave]').disabled = !Edit.changed() && !Edit.touched;
     const t = Edit.tool, go = `<button class="ib yes" data-a="eapply" aria-label="적용" ${t === 'hide' && !Edit.box.length || t === 'crop' && !Edit.touched ? 'disabled' : ''}>${ic('check')}</button>`;
     $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로</button>' : '')

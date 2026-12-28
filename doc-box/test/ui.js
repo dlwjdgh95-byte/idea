@@ -154,7 +154,7 @@ const is = (what, got, want) => {
   await p.click('[data-t=hide]');
   { const b = await p.locator('#over').boundingBox(); await p.mouse.move(b.x + 40, b.y + 40); await p.mouse.down(); await p.mouse.move(b.x + 140, b.y + 60, { steps: 4 }); await p.mouse.up(); }
   await shot(p, 'hide'); await p.click('[data-a=eapply]'); await p.waitForTimeout(100);
-  await p.click('[data-t=flat]'); await shot(p, 'flat'); await p.click('[data-a=eundo]');
+  await p.click('[data-t=flat]'); await shot(p, 'flat'); await p.click('[data-a=eclose]');
   await p.click('[data-t=tint]'); await p.click('[data-c=paper]'); await shot(p, 'tint'); await p.click('[data-a=eundo]'); await p.click('[data-a=eundo]');
   is('undo drops the last step', await p.evaluate(() => Edit.pages[0].s.map(x => x[0]).join() + Edit.pages[0].c), 'turn,crop');
   await calls(p); is('leaving unsaved work asks', [await back(p), await p.isVisible('#stage')], [true, true]);
@@ -190,7 +190,7 @@ const is = (what, got, want) => {
   await p.evaluate(() => { S.full = false; }); await back(p); errors.splice(0, errors.length, ...errors.filter(e => !e.startsWith('phone: ')));
   await calls(p); await p.click('.tiles [data-a=del]'); await p.click('#toast button');
   is('delete and undo', (await calls(p)).filter(c => c[0] !== 'tip'), [['bin', '["b"]'], ['unbin', '["b"]']]);
-  await home(p); await p.click('.q >> nth=0 >> .pic'); await p.click('.tiles [data-a=del]');
+  await home(p); await p.click('.q >> nth=0 >> .nm'); await p.click('.tiles [data-a=del]');
   await p.evaluate(() => { App.on('hide'); App.on('show', true); });
   is('leaving the app does not make a delete final', (await calls(p)).map(c => c[0]), ['bin']);
   await p.click('[data-a=menu]'); await shot(p, 'menu'); await p.click('[data-a=bins]'); await shot(p, 'bin'); await p.click('[data-a=unbin]');
@@ -281,6 +281,10 @@ const is = (what, got, want) => {
   { const [x, y] = await mid(p, '.dot[data-g="0"]'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 20, y + 20, { steps: 3 }); await p.mouse.up(); }
   await p.click('[data-a=eapply]'); await p.waitForTimeout(120); is('moved, and still one step', await p.evaluate(() => [Edit.now().s.length, Edit.now().s[0][1] > .1]), [1, true]);
   await p.click('[data-a=eundo]'); await p.waitForTimeout(100); is('undo puts them back', await p.evaluate(() => Edit.now().s[0][1]), .1); await p.evaluate(() => Scene.close());
+
+  // A name written by hand outlives being bound to the page before
+  await come(p, 2, { 0: { id: 'z1' }, 1: { id: 'z2' } }); await p.fill('.out input >> nth=1', '직접 쓴 이름'); await p.click('.link'); is('a written name is kept when bound', await p.inputValue('#fn'), '직접 쓴 이름');
+  is('particles follow the word', await p.evaluate(() => ['여행', '신분증', '회사', '서울', 'A'].map(toward)), ['으로', '으로', '로', '로', '로']); await p.evaluate(() => { App.back(); App.back(); S.docs = S.docs.filter(d => !/^z/.test(d.id)); refresh(); }); await home(p);
 
   // Black bars are taken back one at a time, and thrown away only after a second thought
   await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=hide]');
