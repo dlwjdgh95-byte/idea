@@ -26,6 +26,7 @@ from .parsing import (
     SCORE_KEYS,
     Review,
     as_list,
+    is_true,
     last_json_block,
     parse_review,
     strip_json_blocks,
@@ -80,10 +81,6 @@ class CouncilResult:
     next_questions: list[str] = field(default_factory=list)
     chairman: str = ""
     chairman_error: str | None = None
-
-
-def _is_true(value: Any) -> bool:
-    return value is True or str(value).strip().lower() == "true"
 
 
 _PUNCT = re.compile(r"[\W_]+", re.UNICODE)
@@ -287,7 +284,7 @@ class Council:
 
     @staticmethod
     def key_claims(answers: list[MemberAnswer]) -> list[str]:
-        return [str(c["text"]) for a in answers for c in a.claims if _is_true(c.get("key"))]
+        return [str(c["text"]) for a in answers for c in a.claims if is_true(c.get("key"))]
 
     async def gate(self, claims: list[str], context: str) -> list[ClaimCheck]:
         results = await asyncio.gather(*(self.verifier.verify(c, context) for c in claims), return_exceptions=True)

@@ -1,9 +1,9 @@
 import asyncio
 import json
-import sys
 
 import httpx
 import pytest
+from helpers import Recorder, fake_binary, no_sleep
 
 from idea_council import cli
 from idea_council.config import CLAUDE_CHAIRMAN, CLAUDE_MEMBERS, CouncilConfig
@@ -17,7 +17,6 @@ from idea_council.gemini import (
     parse_gemini_response,
     to_gemini_request,
 )
-from idea_council.llm import Completion
 
 
 def test_request_moves_system_into_system_instruction_and_maps_roles():
@@ -35,18 +34,14 @@ def test_request_moves_system_into_system_instruction_and_maps_roles():
     assert "tools" not in to_gemini_request([{"role": "user", "content": "a"}], web_search=False)
 
 
-def test_parse_reads_text_and_grounding_sources_and_skips_thoughts():
+def test_parse_reads_text_and_skips_thoughts():
     data = {
         "candidates": [
-            {
-                "content": {"parts": [{"text": "생각", "thought": True}, {"text": "안녕"}, {"text": "하세요"}]},
-                "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://a.com", "title": "A"}}, {}]},
-            }
+            {"content": {"parts": [{"text": "생각", "thought": True}, {"text": "안녕"}, {"text": "하세요"}]}}
         ]
     }
     c = parse_gemini_response("gemini-x", data)
     assert c.ok and c.text == "안녕하세요"
-    assert c.citations == [{"url": "https://a.com", "title": "A", "content": ""}]
 
 
 def test_parse_errors_never_raise():
@@ -103,15 +98,6 @@ def test_missing_models_follows_pages(monkeypatch):
     assert missing == ["gemini-c"]
 
 
-class Recorder:
-    def __init__(self, name):
-        self.name, self.models = name, []
-
-    async def complete(self, model, messages, *, web_search=False):
-        self.models.append(model)
-        return Completion(model=model, text=self.name)
-
-
 def test_routed_client_sends_gemini_ids_to_gemini():
     claude, gemini = Recorder("claude"), Recorder("gemini")
     routed = RoutedClient(claude, gemini)
@@ -150,18 +136,9 @@ def test_cli_defaults_to_mixed_only_when_a_key_is_set(monkeypatch):
     assert cli.main(["q"]) == 2 and seen["backend"] == "mixed"
 
 
-def fake_agy(tmp_path, body: str) -> str:
-    script = tmp_path / "fake_agy.py"
-    script.write_text(body, encoding="utf-8")
-    wrapper = tmp_path / "agy"
-    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\"\n", encoding="utf-8")
-    wrapper.chmod(0o755)
-    return str(wrapper)
-
-
 def test_agy_client_passes_one_prompt_and_keeps_secrets_out(tmp_path, monkeypatch):
     monkeypatch.setenv("BLOGGER_REFRESH_TOKEN", "secret")
-    binary = fake_agy(tmp_path, (
+    binary = fake_binary(tmp_path, "agy", (
         "import json, os, sys\n"
         "a = sys.argv[1:]\n"
         "print(json.dumps({'prompt': a[a.index('-p') + 1], 'model': a[a.index('--model') + 1],\n"
@@ -176,11 +153,31 @@ def test_agy_client_passes_one_prompt_and_keeps_secrets_out(tmp_path, monkeypatc
 
 
 def test_agy_client_reports_failures(tmp_path):
-    binary = fake_agy(tmp_path, "import sys\nprint('not logged in', file=sys.stderr)\nsys.exit(3)\n")
+    binary = fake_binary(tmp_path, "agy", "import sys\nprint('not logged in', file=sys.stderr)\nsys.exit(3)\n")
     c = asyncio.run(AgyClient(binary, max_retries=1).complete("gemini-x", [{"role": "user", "content": "U"}]))
     assert c.error == "agy exit 3: not logged in"
-    empty = fake_agy(tmp_path, "pass\n")
+    empty = fake_binary(tmp_path, "agy", "pass\n")
     assert asyncio.run(AgyClient(empty, max_retries=1).complete("g", [{"role": "user", "content": "U"}])).error
+
+
+def test_agy_client_tries_a_failed_call_again(tmp_path, monkeypatch):
+    waits = no_sleep(monkeypatch)
+    binary = fake_binary(tmp_path, "agy", f"""
+        import pathlib, sys
+        seen = pathlib.Path({str(tmp_path / "seen")!r})
+        if not seen.exists():
+            seen.touch()
+            sys.exit(1)
+        print("ok")
+    """)
+    c = asyncio.run(AgyClient(binary).complete("gemini-x", [{"role": "user", "content": "U"}]))
+    assert c.text == "ok" and waits == [2.0]
+
+
+def test_missing_agy_models_says_when_the_list_takes_too_long(tmp_path):
+    slow = fake_binary(tmp_path, "agy", "import time\ntime.sleep(30)\n")
+    with pytest.raises(RuntimeError, match="timed out"):
+        gemini_mod.missing_agy_models(slow, ["gemini-x"], timeout_s=0.3)
 
 
 def test_gemini_client_prefers_agy_and_falls_back_to_the_key(monkeypatch):
@@ -218,14 +215,14 @@ def test_api_path_accepts_agy_ids(monkeypatch):
 
 
 def test_missing_agy_models_reads_the_agy_list(tmp_path):
-    binary = fake_agy(tmp_path, (
+    binary = fake_binary(tmp_path, "agy", (
         "print('Fetching available models...')\n"
         "print('gemini-4-neon-high\\tGemini 4 Neon (High)')\n"
         "print('gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)')\n"
     ))
     assert gemini_mod.missing_agy_models(binary, ["opus", "gemini-4-neon-high", "gemini-4-argon-high"]) == [
         "gemini-4-argon-high"]
-    broken = fake_agy(tmp_path, "import sys\nprint('not logged in', file=sys.stderr)\nsys.exit(1)\n")
+    broken = fake_binary(tmp_path, "agy", "import sys\nprint('not logged in', file=sys.stderr)\nsys.exit(1)\n")
     with pytest.raises(RuntimeError, match="not logged in"):
         gemini_mod.missing_agy_models(broken, ["gemini-4-neon-high"])
 
@@ -235,7 +232,7 @@ class _StopBeforeCouncil(Exception):
 
 
 def _mixed_cli(tmp_path, monkeypatch, agy_body: str, *extra: str) -> int:
-    binary = fake_agy(tmp_path, agy_body)
+    binary = fake_binary(tmp_path, "agy", agy_body)
     monkeypatch.setattr(cli, "gemini_client", lambda timeout_s=300.0: AgyClient(binary))
 
     def no_claude(**kw):
@@ -265,7 +262,7 @@ def test_cli_skip_model_check_and_unreadable_list_both_go_on(tmp_path, monkeypat
 
 
 def test_missing_agy_models_tolerates_spacing_stderr_and_bad_bytes(tmp_path):
-    spaced = fake_agy(tmp_path, (
+    spaced = fake_binary(tmp_path, "agy", (
         "import sys\n"
         "sys.stderr.write('Fetching available models...\\n')\n"
         "sys.stderr.write('gemini-4-neon-high     Gemini 4 Neon (High)\\n')\n"

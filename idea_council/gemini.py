@@ -8,8 +8,7 @@ Two ways in, tried in this order:
   installs ``agy`` and restores the token.
 * :class:`GeminiClient` calls the REST ``generateContent`` endpoint with an
   API key from ``GEMINI_API_KEY`` (or ``GOOGLE_API_KEY``). Web search uses
-  Gemini's ``google_search`` grounding tool; the grounding sources are kept
-  as citations, which the council treats as leads only.
+  Gemini's ``google_search`` grounding tool.
 """
 
 from __future__ import annotations
@@ -27,7 +26,8 @@ import httpx
 
 from .claude_code import render_messages
 from .guest import is_guest
-from .llm import Completion
+from .llm import Completion, model_list_json, post_once, with_retries
+from .process import run_cli
 
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
 KEY_VARS: tuple[str, ...] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
@@ -89,13 +89,14 @@ def parse_gemini_response(model: str, data: Any) -> Completion:
     if not text:
         reason = cand.get("finishReason") or "empty"
         return Completion(model=model, text="", error=f"no text in response (finishReason: {reason})")
-    citations: list[dict[str, Any]] = []
-    grounding = cand.get("groundingMetadata") if isinstance(cand.get("groundingMetadata"), dict) else {}
-    for chunk in grounding.get("groundingChunks") or []:
-        web = chunk.get("web") if isinstance(chunk, dict) else None
-        if isinstance(web, dict) and web.get("uri"):
-            citations.append({"url": web["uri"], "title": web.get("title", ""), "content": ""})
-    return Completion(model=model, text=text, citations=citations)
+    return Completion(model=model, text=text)
+
+
+def _read_response(model: str, resp: httpx.Response) -> Completion:
+    try:
+        return parse_gemini_response(model, resp.json())
+    except ValueError:
+        return Completion(model=model, text="", error=f"non-JSON response: {resp.text[:300]}")
 
 
 async def missing_gemini_models(
@@ -109,11 +110,7 @@ async def missing_gemini_models(
         while True:
             params = {"pageSize": "1000", **({"pageToken": page} if page else {})}
             resp = await client.get(f"{GEMINI_API}/models", params=params, headers={"x-goog-api-key": key or ""})
-            resp.raise_for_status()
-            try:
-                data = resp.json()
-            except ValueError as exc:
-                raise httpx.DecodingError("model list is not JSON") from exc
+            data = model_list_json(resp)
             for m in data.get("models") or []:
                 if isinstance(m, dict) and isinstance(m.get("name"), str):
                     listed.add(m["name"].removeprefix("models/"))
@@ -143,33 +140,14 @@ class GeminiClient:
         url = f"{GEMINI_API}/models/{api_model_id(model)}:generateContent"
         body = to_gemini_request(messages, web_search=web_search)
         headers = {"x-goog-api-key": self.api_key}
-        delay = 2.0
-        last_error = "unknown error"
+
+        async def ask() -> tuple[Completion, bool]:
+            completion, again = await post_once(client, url, body, headers, model, _read_response)
+            blocked = (completion.error or "").startswith("prompt blocked")  # and would be blocked again
+            return completion, again and not blocked
+
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            for attempt in range(self.max_retries):
-                try:
-                    resp = await client.post(url, json=body, headers=headers)
-                except httpx.HTTPError as exc:
-                    last_error = f"{type(exc).__name__}: {exc}"
-                else:
-                    if resp.status_code == 200:
-                        try:
-                            completion = parse_gemini_response(model, resp.json())
-                        except ValueError:
-                            completion = Completion(model=model, text="", error=f"non-JSON response: {resp.text[:300]}")
-                        if completion.ok:
-                            return completion
-                        last_error = completion.error or last_error
-                        if (completion.error or "").startswith("prompt blocked"):
-                            break  # the same prompt will be blocked again
-                    else:
-                        last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
-                        if resp.status_code not in (408, 429) and resp.status_code < 500:
-                            break  # bad key, bad model id, bad request: not retryable
-                if attempt + 1 < self.max_retries:
-                    await asyncio.sleep(delay)
-                    delay *= 2
-        return Completion(model=model, text="", error=last_error)
+            return await with_retries(ask, self.max_retries)
 
 
 class RoutedClient:
@@ -251,6 +229,16 @@ def agy_prompt(messages: list[dict[str, Any]]) -> str:
     return f"{system}\n\n---\n\n{prompt}" if system else prompt
 
 
+async def _run_agy(cmd: list[str], timeout_s: float) -> tuple[int | None, str, str]:
+    """Every agy call: an empty temporary directory and none of our secrets in the environment."""
+    with tempfile.TemporaryDirectory(prefix="idea-council-agy-") as cwd:
+        return await run_cli(cmd, timeout_s=timeout_s, cwd=cwd, env=agy_env())
+
+
+def _last_line(out: str, err: str) -> str:
+    return ((err or out).strip().splitlines()[-1:] or ["empty output"])[0][:300]
+
+
 class AgyClient:
     """An :class:`idea_council.llm.LLM` backed by ``agy -p`` (Gemini through the Antigravity CLI).
 
@@ -272,22 +260,18 @@ class AgyClient:
     def command(self, model: str, prompt: str) -> list[str]:
         return [self.binary, "-p", prompt, "--model", model, "--sandbox", "--disable-slash-commands"]
 
-    async def _run_once(self, cmd: list[str]) -> tuple[int | None, str, str]:
-        with tempfile.TemporaryDirectory(prefix="idea-council-agy-") as cwd:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, cwd=cwd, env=agy_env(), start_new_session=True,
-            )
+    async def _ask(self, model: str, cmd: list[str]) -> tuple[Completion, bool]:
+        async with self._semaphore:
             try:
-                out, err = await asyncio.wait_for(proc.communicate(), self.timeout_s)
+                code, out, err = await _run_agy(cmd, self.timeout_s)
             except asyncio.TimeoutError:
-                try:
-                    os.killpg(proc.pid, 9)  # agy can start child processes; take them down too
-                except OSError:
-                    pass
-                await proc.wait()
-                raise
-        return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+                return Completion(model=model, text="", error=f"timed out after {self.timeout_s:.0f}s"), True
+            except OSError as exc:
+                return Completion(model=model, text="", error=f"{type(exc).__name__}: {exc}"), False
+        text = out.strip()
+        if code == 0 and text:
+            return Completion(model=model, text=text), False
+        return Completion(model=model, text="", error=f"agy exit {code}: {_last_line(out, err)}"), True
 
     async def complete(
         self,
@@ -300,57 +284,24 @@ class AgyClient:
         if len(prompt.encode("utf-8")) > MAX_AGY_PROMPT_BYTES:
             return Completion(model=model, text="", error="prompt too long for agy")
         cmd = self.command(model, prompt)
-        delay = 2.0
-        last_error = "unknown error"
-        for attempt in range(self.max_retries):
-            async with self._semaphore:
-                try:
-                    code, out, err = await self._run_once(cmd)
-                except asyncio.TimeoutError:
-                    last_error = f"timed out after {self.timeout_s:.0f}s"
-                except OSError as exc:
-                    return Completion(model=model, text="", error=f"{type(exc).__name__}: {exc}")
-                else:
-                    text = out.strip()
-                    if code == 0 and text:
-                        return Completion(model=model, text=text)
-                    tail = (err or out).strip().splitlines()[-1:] or ["empty output"]
-                    last_error = f"agy exit {code}: {tail[0][:300]}"
-            if attempt + 1 < self.max_retries:
-                await asyncio.sleep(delay)
-                delay *= 2
-        return Completion(model=model, text="", error=last_error)
+        return await with_retries(lambda: self._ask(model, cmd), self.max_retries)
 
 
 def missing_agy_models(binary: str, models: tuple[str, ...] | list[str], timeout_s: float = 60.0) -> list[str]:
     """Gemini ids that ``agy models`` does not list. Raises RuntimeError if the list cannot be read.
 
-    Runs like a council call: empty temporary directory, minimal environment, own
-    process group (killed as a whole on timeout).
+    Runs like a council call: empty temporary directory, minimal environment, killed as a whole on timeout.
     """
-    with tempfile.TemporaryDirectory(prefix="idea-council-agy-") as cwd:
-        try:
-            proc = subprocess.Popen(
-                [binary, "models"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                cwd=cwd, env=agy_env(), start_new_session=True,
-            )
-        except OSError as exc:
-            raise RuntimeError(f"agy models failed: {type(exc).__name__}: {exc}") from exc
-        try:
-            out_b, err_b = proc.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(proc.pid, 9)
-            except OSError:
-                pass
-            proc.communicate()
-            raise RuntimeError(f"agy models timed out after {timeout_s:.0f}s") from exc
-    out, err = out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace")
+    try:
+        code, out, err = asyncio.run(_run_agy([binary, "models"], timeout_s))
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f"agy models timed out after {timeout_s:.0f}s") from exc
+    except OSError as exc:
+        raise RuntimeError(f"agy models failed: {type(exc).__name__}: {exc}") from exc
     # One model per line, its id first ("gemini-4-neon-high<TAB>Gemini 4 Neon (High)"); other lines are chatter.
     listed = {line.split()[0] for line in (out + "\n" + err).splitlines() if line.split()}
-    if proc.returncode != 0 or not any(is_gemini(m) for m in listed):
-        tail = (err or out).strip().splitlines()[-1:] or ["empty output"]
-        raise RuntimeError(f"agy models exit {proc.returncode}, no Gemini ids listed: {tail[0][:300]}")
+    if code != 0 or not any(is_gemini(m) for m in listed):
+        raise RuntimeError(f"agy models exit {code}, no Gemini ids listed: {_last_line(out, err)}")
     return [m for m in models if is_gemini(m) and m not in listed]
 
 

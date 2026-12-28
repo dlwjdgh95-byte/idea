@@ -17,8 +17,8 @@ The ``mixed`` backend seats two Gemini models (large and small) next to the
 four Claude members, so the council mixes vendors as well as sizes. Gemini is reached through the Antigravity
 CLI (``AGY_OAUTH_TOKEN_B64``, as in the Miner repo) or the Gemini API
 (``GEMINI_API_KEY``). It also seats one guest member from a third vendor when
-a key for a free endpoint is set: Kimi K3.1 Pro on NVIDIA's API catalog
-(``NVIDIA_API_KEY``, see :mod:`idea_council.guest`), unless ``--no-guest``
+a key for a free endpoint is set (``GUEST_PROVIDERS`` below lists them and
+:mod:`idea_council.guest` calls them), unless ``--no-guest``
 keeps a private question away from it. The chairman and verifier stay Claude.
 The CLI picks this backend by default when a Gemini or guest credential is set.
 """
@@ -26,7 +26,7 @@ The CLI picks this backend by default when a Gemini or guest credential is set.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 CLAUDE_MEMBERS: tuple[str, ...] = ("opus", "sonnet", "haiku", "fable")
 CLAUDE_CHAIRMAN = "opus"
@@ -60,7 +60,7 @@ def gemini_models() -> tuple[str, ...]:
 #:   Analysis index (47; GPT-6 Luna 28), plus MiniMax M3.1 Flash (29) and Mistral Large 4 (26).
 #: * Groq's free plan has OpenAI's gpt-oss-120b (4 on the same index): steady, but weak.
 #: No current GPT is free through an API: GitHub Models was retired on 2026-07-30 and OpenRouter
-#: lists no free OpenAI model. See :mod:`idea_council.guest`.
+#: lists no free OpenAI model.
 GUEST_PROVIDERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "https://integrate.api.nvidia.com/v1",
@@ -117,7 +117,6 @@ class CouncilConfig:
     check_source_urls: bool = True
     seed: int | None = None
     timeout_s: float = 180.0
-    extra_headers: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if len(self.members) < 2:

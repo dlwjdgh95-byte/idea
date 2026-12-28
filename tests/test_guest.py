@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from helpers import Recorder, no_sleep
 
 from idea_council import cli
 from idea_council import gemini as gemini_mod
@@ -32,16 +33,6 @@ _REAL_ASYNC_CLIENT = httpx.AsyncClient
 def _mock(monkeypatch, handler):
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kw: _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kw))
-
-
-def _no_sleep(monkeypatch) -> list[float]:
-    waits: list[float] = []
-
-    async def sleep(seconds):
-        waits.append(seconds)
-
-    monkeypatch.setattr(guest_mod.asyncio, "sleep", sleep)
-    return waits
 
 
 def _ok(text="ok"):
@@ -155,7 +146,7 @@ def test_client_does_not_retry_a_call_that_will_fail_again(monkeypatch, status):
         return httpx.Response(status, json={"error": {"message": "no"}})
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI]).complete(KIMI, USER))
     assert f"HTTP {status}" in c.error and len(calls) == 1
     if status == 413:
@@ -169,7 +160,7 @@ def test_client_waits_out_a_rate_limit(monkeypatch):
         _ok("늦은 답"),
     ]
     _mock(monkeypatch, lambda request: replies.pop(0))
-    waits = _no_sleep(monkeypatch)
+    waits = no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI], max_retries=3).complete(KIMI, USER))
     assert c.ok and c.text == "늦은 답"
     assert waits == [7.0, 4.0]  # the header's wait, then the usual backoff for a header that is no number
@@ -183,7 +174,7 @@ def test_client_does_not_wait_for_a_daily_cap(monkeypatch):
         return httpx.Response(429, headers={"retry-after": "9999"}, json={"error": "tokens per day"})
 
     _mock(monkeypatch, handler)
-    waits = _no_sleep(monkeypatch)
+    waits = no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI]).complete(KIMI, USER))
     assert "HTTP 429" in c.error and len(calls) == 1 and waits == []
 
@@ -193,7 +184,7 @@ def test_client_bounds_the_whole_call(monkeypatch):
         await asyncio.Event().wait()  # a server that never finishes its answer
 
     _mock(monkeypatch, drip)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI], timeout_s=0.05, max_retries=1).complete(KIMI, USER))
     assert c.error == f"{KIMI}: timed out after 0s"
 
@@ -208,7 +199,7 @@ def test_a_slow_model_is_not_asked_twice(monkeypatch):
         return _ok("빠른 답")
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", timeout_s=0.05).complete(KIMI, USER))
     assert c.ok and c.model == MINIMAX and asked == [KIMI, MINIMAX]
 
@@ -216,13 +207,13 @@ def test_a_slow_model_is_not_asked_twice(monkeypatch):
 def test_an_empty_answer_is_asked_again(monkeypatch):
     replies = [_ok(""), _ok("둘째 답")]
     _mock(monkeypatch, lambda request: replies.pop(0))
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI]).complete(KIMI, USER))
     assert c.ok and c.text == "둘째 답" and replies == []
 
 
 def test_broken_answers_and_network_errors_are_errors_not_exceptions(monkeypatch):
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     for reply in (_ok("  "), httpx.Response(200, text="<html>"), httpx.Response(200, json={"error": "upstream"})):
         _mock(monkeypatch, lambda request, reply=reply: reply)
         c = asyncio.run(GuestClient("k", models=[KIMI], max_retries=1).complete(KIMI, USER))
@@ -238,7 +229,7 @@ def test_broken_answers_and_network_errors_are_errors_not_exceptions(monkeypatch
 
 def test_errors_never_carry_the_key(monkeypatch):
     key = "nvapi-secret-value"
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     _mock(monkeypatch, lambda request: httpx.Response(401, json={"error": f"bad key {key}"}))
     c = asyncio.run(GuestClient(key).complete(KIMI, USER))
     assert "HTTP 401" in c.error and key not in c.error and "***" in c.error
@@ -267,7 +258,7 @@ def test_client_does_not_follow_a_redirect_with_the_key(monkeypatch):
         return httpx.Response(307, headers={"location": "https://evil.example/chat/completions"})
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", models=[KIMI]).complete(KIMI, USER))
     assert "HTTP 307" in c.error and calls == [f"{NVIDIA_URL}/chat/completions"]
 
@@ -285,7 +276,7 @@ def test_a_stand_in_answers_when_the_member_is_overloaded(monkeypatch):
         return _ok("미스트랄의 답")
 
     _mock(monkeypatch, handler)
-    waits = _no_sleep(monkeypatch)
+    waits = no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k").complete(KIMI, USER))
     assert c.ok and c.text == "미스트랄의 답" and c.model == MISTRAL  # says who really answered
     assert asked == [KIMI, KIMI, MINIMAX, MISTRAL] and waits == [2.0]  # two tries, then on to the next
@@ -300,7 +291,7 @@ def test_later_calls_start_from_the_stand_in_that_answered(monkeypatch):
         return httpx.Response(529, text="overloaded") if asked[-1] in down else _ok(asked[-1])
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     client = GuestClient("k", max_retries=1)
     assert asyncio.run(client.complete(KIMI, USER)).model == MINIMAX
     assert asyncio.run(client.complete(KIMI, USER)).model == MINIMAX  # the review does not wait on Kimi again
@@ -339,14 +330,14 @@ def test_a_refused_key_stops_the_whole_chain(monkeypatch):
         return httpx.Response(403, json={"error": "forbidden"})
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k").complete(KIMI, USER))
     assert asked == [KIMI] and c.model == KIMI and c.error.startswith(f"{KIMI}: HTTP 403")
 
 
 def test_when_every_model_fails_the_error_names_each(monkeypatch):
     _mock(monkeypatch, lambda request: httpx.Response(500, text="down"))
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     c = asyncio.run(GuestClient("k", max_retries=1).complete(KIMI, USER))
     assert not c.ok and c.model == KIMI
     assert [part.split(": ")[0] for part in c.error.split("; ")] == [KIMI, MINIMAX, MISTRAL]
@@ -360,7 +351,7 @@ def test_a_stand_in_asked_for_by_name_goes_alone(monkeypatch):
         return httpx.Response(500, text="down")
 
     _mock(monkeypatch, handler)
-    _no_sleep(monkeypatch)
+    no_sleep(monkeypatch)
     asyncio.run(GuestClient("k", max_retries=1).complete(MISTRAL, USER))
     assert asked == [MISTRAL]
 
@@ -384,15 +375,6 @@ def test_missing_models_reads_the_endpoint_list(monkeypatch):
 
 
 # Routing, line-up and the saved run ------------------------------------------------
-class Recorder:
-    def __init__(self, name):
-        self.name, self.models = name, []
-
-    async def complete(self, model, messages, *, web_search=False):
-        self.models.append(model)
-        return Completion(model=model, text=self.name)
-
-
 def test_routed_client_sends_guest_ids_to_the_guest(monkeypatch):
     claude, gemini, guest = Recorder("claude"), Recorder("gemini"), Recorder("guest")
     routed = RoutedClient(claude, gemini, guest)
@@ -469,7 +451,7 @@ def _cli(monkeypatch, tmp_path, *argv, env=None, listed=(KIMI, MINIMAX, MISTRAL,
     async def check(models, api_key=None, base_url=None, timeout_s=30.0):
         seen["model_checks"] += 1
         if listed is None:
-            raise httpx.ConnectError("no route")
+            raise httpx.ConnectError(f"no route with {api_key}")
         return [m for m in models if m not in listed]
 
     class FakeCouncil:
@@ -624,16 +606,59 @@ def test_cli_model_check_stops_only_when_no_guest_model_is_listed(monkeypatch, t
     assert f"없는 모델입니다(나머지로 진행): {KIMI}, {MINIMAX}" in capsys.readouterr().err
     seen = _cli(monkeypatch, tmp_path, "--skip-model-check", env=env, listed=())
     assert seen["members"][-1] == KIMI and seen["model_checks"] == 0
+    env = {"NVIDIA_API_KEY": "nvapi-secret"}
     seen = _cli(monkeypatch, tmp_path, env=env, listed=None)  # the list cannot be read: warn and go on
     assert seen["members"][-1] == KIMI
-    assert "모델 목록(integrate.api.nvidia.com)을 확인하지 못했습니다" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "모델 목록(integrate.api.nvidia.com)을 확인하지 못했습니다" in err and "nvapi-secret" not in err
 
 
 # scripts/guest_ask.py ------------------------------------------------------------
-def test_script_and_package_use_the_same_endpoints_and_models():
+def _load_script():
     spec = importlib.util.spec_from_file_location("guest_ask", SCRIPT)
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
+    return script
+
+
+@pytest.mark.parametrize("env", [
+    {},
+    {"NVIDIA_API_KEY": "nv"},
+    {"GROQ_API_KEY": " groq\n"},
+    {"NVIDIA_API_KEY": "nv", "GROQ_API_KEY": "groq", "GUEST_API_KEY": "other"},
+    {"GUEST_API_KEY": "other"},
+    {"GUEST_MODELS": "a/b, c/d,a/b"},
+    {"GUEST_BASE_URL": "https://openrouter.ai/api/v1/", "NVIDIA_API_KEY": "nv", "GROQ_API_KEY": "groq"},
+    {"GUEST_BASE_URL": "https://openrouter.ai/api/v1", "GUEST_API_KEY": " other ", "GUEST_MODELS": "a/b"},
+    {"GUEST_BASE_URL": NVIDIA_URL, "GUEST_API_KEY": "other"},
+    {"GUEST_BASE_URL": "https://integrate.api.nvidia.com/v2", "NVIDIA_API_KEY": "nv"},
+    {"GUEST_BASE_URL": "http://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY": "nv"},
+    {"GUEST_BASE_URL": "https://integrate.api.nvidia.com.example/v1", "NVIDIA_API_KEY": "nv"},
+])
+def test_script_and_package_pick_the_same_endpoint_key_and_models(monkeypatch, env):
+    """The script repeats these rules; a change on one side only could send a key to the wrong host."""
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+    script, base = _load_script(), guest_base_url()
+    assert script.base_url() == base
+    assert (script.api_key(base) or None) == guest_key(base)
+    assert script.default_models(base) == guest_models()
+
+
+def test_script_and_package_accept_the_same_urls_keys_and_waits():
+    script = _load_script()
+    for url in (NVIDIA_URL, "http://example.com/v1", "http://127.0.0.1:8000/v1", "http://localhost/v1", "ftp://x/v1",
+                "https://u:p@example.com/v1", "https://example.com:port/v1", "https://", "", "https://[bad/v1"):
+        assert script.url_ok(url) == guest_mod._url_ok(url), url
+    for key in ("nvapi-abc", "a b", "키", "a\nb", ""):
+        assert script.key_ok(key) == guest_mod._key_ok(key), key
+    for after in ("", "0", "5", "90", "91", "nan", "inf", "Wed, 21 Oct 2026 07:28:00 GMT"):
+        headers = {"retry-after": after}
+        assert script._wait(headers, 2.0) == guest_mod._retry_after(httpx.Response(429, headers=headers), 2.0), after
+
+
+def test_script_and_package_use_the_same_endpoints_and_models():
+    script = _load_script()
     assert script.PROVIDERS == GUEST_PROVIDERS and script.MAX_RETRY_WAIT_S == guest_mod.MAX_RETRY_WAIT_S
 
 

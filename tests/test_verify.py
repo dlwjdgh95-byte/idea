@@ -197,6 +197,7 @@ def test_counter_search_phrases():
     assert not counter_searched("반대 근거 검색 안 함")
     assert not counter_searched("not performed")
     assert not counter_searched("N/A")
+    assert not counter_searched("해당 없음") and not counter_searched("알 수 없음")  # the same "nothing here" words as for operator and origin
 
 
 def test_arxiv_urls_resolve_through_openalex_doi_and_amp_params_are_cut():
@@ -344,8 +345,9 @@ def test_short_korean_nothing_found_note_counts_as_search():
 
 
 def test_flags_stances_and_nat64():
-    from idea_council.verify import _flag, _global_ip, _stance
-    assert _flag("yes") and _flag(1) and not _flag(0) and not _flag("no")
+    from idea_council.parsing import is_true
+    from idea_council.verify import _global_ip, _stance
+    assert is_true("yes") and is_true(1) and not is_true(0) and not is_true("no")
     assert _stance("partially contradicts") == "contradict" and _stance("partially supports") is None
     assert _stance("supports the claim") == "support"
     assert not _global_ip("64:ff9b::7f00:1")
