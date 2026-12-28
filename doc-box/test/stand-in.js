@@ -7,11 +7,12 @@ const assets = path.join(__dirname, '../app/src/main/assets');
 
 // Runs inside the page: the same methods as MainActivity.Bridge, over a list in memory.
 function phone(start) {
-  const s = window.S = { locked: false, topics: start.topics, docs: start.docs, taken: [], bin: [], backup: 0, tips: [], restoring: false, lock: false, away: 60000, noShots: false, secure: true, tidy: true, rough: [], want: '', version: '1.2', ...start.more };
+  const s = window.S = { locked: false, topics: start.topics, docs: start.docs, taken: [], bin: [], backup: 0, tips: [], restoring: false, lock: false, away: 60000, noShots: false, secure: true, tidy: true, rough: [], want: '', version: '1.3', ...start.more };
   window.calls = [];
   const log = (n, r) => (...a) => { calls.push([n, ...a]); return r && r(...a); };
   const all = () => [...s.docs, ...s.taken, ...s.bin], d = id => all().find(x => x.id === id), J = JSON.parse;
   const sort = o => { const set = new Set(o), it = o.map(d)[Symbol.iterator](); s.docs = s.docs.map(x => set.has(x.id) ? it.next().value : x); };
+  window.join = (n, id) => { const x = d(id), i = s.docs.indexOf(x), y = { ...x, id: id + 'j', k: id + 'j', f: 'pdf', mime: 'application/pdf', pages: x.pages + n }; s.docs[i] = y; s.bin.unshift({ ...x, binned: Date.now() }); App.on('joined', JSON.stringify([y.id, id, n])); };
   window.Native = {
     state: () => JSON.stringify(s.broken ? { broken: true } : s.locked ? { locked: true } : s),
     unlock: log('unlock', () => { s.locked = false; App.on('show', true); }),
@@ -38,8 +39,11 @@ function phone(start) {
     copy: log('copy', id => d(id).mime.startsWith('image') ? 'picture' : d(id).pages ? 'page' : 'file'),
     at: a => { s.at = a; }, tip: log('tip', n => { s.tips.push(n); }), buzz: () => {},
     editSave: log('editSave', id => { const x = d(id); x.o ||= { k: x.k }; x.k += 'e'; App.on('edited', id); }), editStop: () => {},
-    revert: log('revert', id => { const x = d(id); x.k = x.o.k; delete x.o; }),
-    ...Object.fromEntries(['pick', 'share', 'copyText', 'download', 'backup', 'restorePick', 'restoreStop', 'restore', 'openWith', 'startOver'].map(n => [n, log(n)])),
+    revert: log('revert', id => { const x = d(id); x.k = x.o.k; if ('pages' in x.o) x.pages = x.o.pages; x.thumb = !!x.pages; delete x.o; }),
+    openPdf: log('openPdf', (id, w) => { const x = d(id); if (w !== '1234') return App.on('wrongWord', id); Object.assign(x, { o: { k: x.k, pages: 0 }, k: x.k + 'o', pages: 2, thumb: true }); App.on('pdfOpen', id); }),
+    stash: log('stash', x => { s.draft = x; }),
+    pick: log('pick', (how, to) => { if (to) window.join(how === 'photos' ? 2 : 1, to); }),
+    ...Object.fromEntries(['share', 'copyText', 'download', 'backup', 'restorePick', 'restoreStop', 'restore', 'openWith', 'startOver'].map(n => [n, log(n)])),
   };
 }
 
@@ -49,7 +53,7 @@ const docs = () => [
   doc('a', 0, '여권 사진', 'jpg', { w: 70, h: 90, pin: true, rank: 1 }),
   doc('b', 1, '여권 사본', 'jpg', { w: 260, h: 180, pin: true, rank: 2, m: [['여권번호', 'M00000000'], ['영문 이름', 'GILDONG'], ['만료일', '2031-03-14'], ['', '메모만']] }),
   doc('c', 1, '주민등록등본', 'pdf', { pages: 3 }), doc('f', 1, '운전면허증', 'jpg', { w: 86, h: 54 }),
-  doc('d', 2, '<img src=x onerror=alert(1)>', 'pdf'), doc('e', 4, '아주아주아주아주아주아주아주아주아주아주아주아주아주아주 긴 이름의 계약서 서식', 'hwp'),
+  doc('d', 2, '<img src=x onerror=alert(1)>', 'pdf'), doc('s', 3, '급여명세서', 'pdf', { pages: 0, thumb: false }), doc('e', 4, '아주아주아주아주아주아주아주아주아주아주아주아주아주아주 긴 이름의 계약서 서식', 'hwp'),
 ];
 const fresh = id => ({ id, k: id, n: '20261225_101010', f: 'jpg', mime: 'image/jpeg', pages: 1, w: 3, h: 4, thumb: true, m: [], t: '' });
 const picture = (w, h) => {
@@ -79,7 +83,7 @@ function live(texts) {
     a.forEach((d, i) => setTimeout(() => { const x = [...S.taken, ...S.docs].find(y => y.id === d.id); if (x) { x.x = texts[(+d.id.slice(1) - 1) % texts.length]; App.on('read', d.id); } }, 700 + i * 300));
   }, 300);
   const was = Native.pick;
-  Native.pick = how => { was(how); come(how === 'photos' ? 3 : 1); };
+  Native.pick = (how, to) => { was(how, to); if (!to) come(how === 'photos' ? 3 : 1); };
   window.arrive = come; // photos sent from another app
 }
 async function open({ width = 416, height = 940, dark = false, scale = 2, start = {} } = {}) {

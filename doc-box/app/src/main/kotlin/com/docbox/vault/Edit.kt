@@ -188,6 +188,9 @@ class PicturePdf {
                 Pictures.page(raw, i, 2400).let { p -> Page(Pictures.jpg(p.bitmap, 88), p.bitmap.width, p.bitmap.height, p.bitmap.width / p.scale, p.bitmap.height / p.scale) }
             }
 
+        /** Whether this PDF was put together here, out of pictures. */
+        fun wrote(raw: ByteArray) = own(raw).orEmpty().isNotEmpty()
+
         private fun own(raw: ByteArray): List<Page>? {
             val s = String(raw, Charsets.ISO_8859_1)
             if (!s.startsWith(START)) return null

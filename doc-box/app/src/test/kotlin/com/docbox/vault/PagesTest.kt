@@ -55,6 +55,70 @@ class PagesTest {
         assertEquals("계약서.pdf", Vault(dir, PlainWrap).doc(d.id)!!.file)
     }
 
+    @Test fun `pages are added to a document that is here, and its edits can still be changed`() {
+        val a = put(Color.RED, "등록증")
+        v.edit(a.id, a.name, v.topics[2].id, listOf("번호" to "1")); v.pin(a.id, true)
+        put(Color.WHITE, "앞")
+        v.edit(a.id, """{"0":{"s":[["hide",0,0,1,1]],"c":""}}""", 4000)
+        val (b, c) = take(Color.GREEN) to take(Color.BLUE)
+        v.edit(c.id, """{"0":{"s":[["crop",0,0,1,0.5]],"c":""}}""", 4000)
+        val d = v.bind(listOf(a.id, b.id, c.id))!!
+        assertEquals(listOf("등록증", v.topics[2].id, listOf("번호" to "1"), true, "", 3), listOf(d.name, d.topic, d.memo, d.pin, d.stage, d.pages))
+        assertEquals(1, v.docs.indexOfFirst { it.id == d.id }) // where it stood
+        same(listOf(Color.BLACK, Color.GREEN, Color.BLUE), colours(d))
+        assertEquals(setOf(0, 2), Edit.pages(v.doc(d.id)!!.steps!!).keys)
+        // One edit is taken back, the other stays, and what was never edited is as it was.
+        v.edit(d.id, """{"2":{"s":[["crop",0,0,1,0.5]],"c":""}}""")
+        same(listOf(Color.RED, Color.GREEN, Color.BLUE), colours(v.doc(d.id)!!))
+        v.revert(d.id)
+        assertEquals(3, v.doc(d.id)!!.pages)
+        // The old one comes back whole.
+        v.unbin(listOf(a.id)); v.bin(listOf(d.id))
+        assertEquals(v.topics[2].id, v.doc(a.id)!!.topic)
+        same(listOf(Color.BLACK), colours(v.doc(a.id)!!))
+        val again = Vault(dir, PlainWrap)
+        assertEquals(3, again.doc(d.id)!!.pages); assertTrue(again.bytes(d.id).isNotEmpty())
+    }
+
+    @Test fun `what a picture of its pages does not hold is not removed from the bin by itself`() {
+        val ours = PicturePdf().also { pdf -> put(Color.RED, "장").let { PicturePdf.pagesOf(v.bytes(it.id), it).forEach(pdf::add) } }.look().bytes
+        val theirs = String(ours, Charsets.ISO_8859_1).replaceFirst("%PDF-1.4", "%PDF-1.7").toByteArray(Charsets.ISO_8859_1)
+        assertEquals(listOf(true, false), listOf(ours, theirs).map(PicturePdf::wrote))
+        val month = System.currentTimeMillis() + Vault.KEEP + 600_000
+        // One from before 1.2: nobody knows how it came out of its original.
+        val (old, page) = put(Color.GREEN, "옛 서류") to put(Color.BLUE, "쪽")
+        v.replace(old.id, Pictures.look(jpg(Color.BLACK), "", null))
+        val d = v.bind(listOf(old.id, page.id))!!
+        v.sweep(month)
+        assertEquals(listOf(old.id), v.bin.map { it.id })
+        assertTrue(Vault(dir, PlainWrap).doc(old.id)!!.stay)
+        v.unbin(listOf(old.id)); v.bin(listOf(old.id)); v.sweep(month + 600_000)
+        assertEquals(emptyList<Doc>(), v.bin); assertNotNull(v.doc(d.id))
+    }
+
+    @Test fun `what is half written is sealed, outlives the app, and follows the document`() {
+        val (a, b) = put(Color.RED, "등록증") to put(Color.GREEN, "쪽")
+        v.draft = """{"id":"${a.id}","n":"새 이름 900101"}"""
+        assertFalse(dir.walk().filter { it.isFile }.any { "900101" in String(it.readBytes(), Charsets.ISO_8859_1) })
+        val again = Vault(dir, PlainWrap)
+        val d = again.bind(listOf(a.id, b.id))!!
+        assertEquals("""{"id":"${d.id}","n":"새 이름 900101"}""", Vault(dir, PlainWrap).draft)
+        again.draft = ""
+        assertEquals("", Vault(dir, PlainWrap).draft)
+    }
+
+    @Test fun `an opened PDF takes the place of the locked one, which can come back`() {
+        val locked = "%PDF-1.4 locked".toByteArray()
+        val s = v.take(locked, "급여.pdf", "application/pdf"); v.commit(s.id, "급여", v.topics[0].id)
+        assertEquals(0, s.pages)
+        assertFalse(v.opened(s.id, locked)); assertNull(v.doc(s.id)!!.orig)
+        // Robolectric cannot count pages, so whether it opens is for the phone's own test.
+        v.replace(s.id, PicturePdf().apply { add(jpg(Color.RED), 300, 400, 300f, 400f) }.look())
+        assertEquals(listOf(1, 0), listOf(v.doc(s.id)!!.pages, v.doc(s.id)!!.orig!!.pages))
+        v.revert(s.id)
+        assertArrayEquals(locked, v.bytes(s.id))
+    }
+
     private fun seen(v: Vault, id: String, x: Float, y: Float) = Pictures.decode(v.bytes(id), 4000).let { it.getPixel((it.width * x).toInt(), (it.height * y).toInt()) }
 
     @Test fun `what an older version hid stays hidden however often it is edited`() {

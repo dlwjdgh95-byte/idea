@@ -41,6 +41,8 @@ data class Doc(
     val text: String? = null,
     /** The edits that make this file out of [orig], by page, so that they can be changed later. Null when they are not known. */
     val steps: String? = null,
+    /** In the bin only because it became pages of another, and that one does not hold all it was. It is not removed by itself. */
+    val stay: Boolean = false,
 ) {
     val now get() = Blob(blob, mime, ext, size, pages, w, h, thumb)
     fun with(b: Blob) = copy(blob = b.name, mime = b.mime, ext = b.ext, size = b.size, pages = b.pages, w = b.w, h = b.h, thumb = b.thumb, text = null, steps = null)
@@ -146,7 +148,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
 
     /** Removes what was deleted more than [KEEP] ago, and files no list entry points to. */
     @Synchronized fun sweep(now: Long = System.currentTimeMillis()) {
-        val next = _docs.filter { it.stage != "bin" || it.binned == 0L || now - it.binned < KEEP }
+        val next = _docs.filter { it.stage != "bin" || it.stay || it.binned == 0L || now - it.binned < KEEP }
             .map { if (it.stage == "bin" && it.binned == 0L) it.copy(binned = now) else it }
         if (next != _docs) save(docs = next)
         val keep = _docs.flatMap { d -> d.blobs.flatMap { it.names } }.toSet()
@@ -233,24 +235,44 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
     fun bind(ids: List<String>): Doc? {
         val from = ids.distinct().mapNotNull(::doc).filter { it.pages > 0 }
         if (from.size < 2) return null
-        val pdf = PicturePdf()
-        from.forEach { d -> PicturePdf.pagesOf(bytes(d.id), d).forEach(pdf::add) }
-        val b = store(newId(), pdf.look())
+        val b = store(newId(), PicturePdf().also { pdf -> from.forEach { PicturePdf.pagesOf(bytes(it.id), it).forEach(pdf::add) } }.look())
+        // The photos from before their edits stay beside it, and with them every edit can still be changed.
+        val steps = JSONObject()
+        var n = 0
+        from.forEach { d -> d.steps?.takeIf { d.orig != null }?.let(::JSONObject)?.let { s -> s.keys().forEach { steps.put("${n + it.toInt()}", s.get(it)) } }; n += d.pages }
+        val orig = if (steps.length() == 0) null else try {
+            store(newId(), PicturePdf().also { pdf -> from.forEach { d -> PicturePdf.pagesOf(blob(d.base.blob).use { it.readBytes() }, d.base).forEach(pdf::add) } }.look())
+        } catch (e: Throwable) { erase(b); throw e }
         val first = from[0]
         val one = Doc(
             b.name, first.topic, first.name, b.mime, b.ext, b.size, b.pages, b.w, b.h, b.thumb,
             memo = from.flatMap { it.memo }.distinct(), pin = first.pin, rank = first.rank, added = System.currentTimeMillis(), stage = first.stage,
-            text = from.takeIf { all -> all.all { it.text != null } }?.joinToString("\n") { it.text!! }?.take(Reader.MOST)
+            text = from.takeIf { all -> all.all { it.text != null } }?.joinToString("\n") { it.text!! }?.take(Reader.MOST),
+            orig = orig, steps = orig?.let { steps.toString() }
         )
         val now = System.currentTimeMillis()
+        // A PDF from elsewhere has letters that a picture of its page has not, and an original no edit leads back to is nowhere else.
+        val only = from.filter { d -> d.orig != null && d.steps == null || d.blobs.any { it.mime == "application/pdf" && !PicturePdf.wrote(blob(it.name).use { s -> s.readBytes() }) } }.map { it.id }.toSet()
         synchronized(this) {
             val gone = from.map { it.id }.toSet()
+            // What was written about it while the pages were put together counts.
+            val cur = doc(first.id) ?: first
+            val one = if (cur == first) one else one.copy(name = cur.name, topic = cur.topic, memo = (cur.memo + one.memo.filter { it !in first.memo }).distinct(), pin = cur.pin, rank = cur.rank)
             // It stands where the first of them stood.
             val at = _docs.indexOfFirst { it.id == first.id }.coerceAtLeast(0)
-            val rest = _docs.map { if (it.id in gone) it.copy(stage = "bin", binned = now) else it }
+            val rest = _docs.map { if (it.id in gone) it.copy(stage = "bin", binned = now, stay = it.id in only) else it }
             save(docs = rest.take(at) + one + rest.drop(at))
         }
+        // What is half written for one of them belongs to the new document now.
+        draft.takeIf { it.isNotEmpty() }?.let(::JSONObject)?.takeIf { d -> from.any { it.id == d.optString("id") } }?.let { draft = it.put("id", one.id).toString() }
         return one
+    }
+
+    /** Puts a PDF that was opened with its password in the place of the locked one, which stays as the original. */
+    fun opened(id: String, pdf: ByteArray): Boolean {
+        val l = Pictures.look(pdf, "", "application/pdf")
+        if (l.pages > 0) replace(id, l)
+        return l.pages > 0
     }
 
     /** Keeps only these pages of a PDF, in this order. */
@@ -312,7 +334,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
     fun unbin(ids: Collection<String>) = synchronized(this) {
         change(ids) {
             if (it.stage != "bin") it
-            else it.copy(stage = "", binned = 0, topic = if (_topics.any { t -> t.id == it.topic }) it.topic else _topics[0].id)
+            else it.copy(stage = "", binned = 0, stay = false, topic = if (_topics.any { t -> t.id == it.topic }) it.topic else _topics[0].id)
         }
     }
 
@@ -336,6 +358,13 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
         require(all.isNotEmpty())
         save(topics = all)
     }
+
+    private val half = AtomicFile(File(dir, "half"))
+
+    /** What was written but not saved while the camera or the picture editor is open, in case the phone closes or locks the app. */
+    var draft: String
+        @Synchronized get() = runCatching { String(unseal(half.readFully(), "half")) }.getOrDefault("")
+        @Synchronized set(s) = if (s.isEmpty()) half.delete() else half.put(seal(s.toByteArray(), "half"))
 
     // Backup
 
@@ -376,7 +405,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
                     val mine = topics.find { it.name == t.name } ?: t.copy(id = newId()).also { topics += it }
                     t.id to mine.id
                 }
-                save(topics, theirs.map { it.copy(topic = map[it.topic] ?: topics[0].id, stage = "", binned = 0) } + _docs.filter { it.id !in nameless || theirs.none { t -> t.blobs.any { b -> b.name == it.blob } } })
+                save(topics, theirs.map { it.copy(topic = map[it.topic] ?: topics[0].id, stage = "", binned = 0, stay = false) } + _docs.filter { it.id !in nameless || theirs.none { t -> t.blobs.any { b -> b.name == it.blob } } })
             }
         } catch (e: Throwable) {
             got.forEach { coming(it).delete() }
@@ -412,7 +441,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             .put("id", d.id).put("t", d.topic).put("n", d.name).put("mime", d.mime).put("f", d.ext).put("size", d.size)
             .put("pages", d.pages).put("w", d.w).put("h", d.h).put("thumb", d.thumb).put("pin", d.pin)
             .put("added", d.added).put("stage", d.stage).put("rank", d.rank).put("binned", d.binned).put("k", d.blob)
-            .apply { d.orig?.let { put("o", json(it)) }; if (d.lost) put("lost", true); d.text?.let { put("x", it) }; d.steps?.let { put("e", it) } }
+            .apply { d.orig?.let { put("o", json(it)) }; if (d.lost) put("lost", true); if (d.stay) put("stay", true); d.text?.let { put("x", it) }; d.steps?.let { put("e", it) } }
             .put("m", JSONArray(d.memo.map { JSONArray(listOf(it.first, it.second)) }))
 
         fun docOf(o: JSONObject) = Doc(
@@ -421,7 +450,7 @@ class Vault(private val dir: File, private val wrap: KeyWrap) {
             o.getInt("pages"), maxOf(1, o.getInt("w")), maxOf(1, o.getInt("h")), o.getBoolean("thumb"),
             memoOf(o.optJSONArray("m")), o.optBoolean("pin"), o.optLong("added"), o.optString("stage"),
             o.optInt("rank"), o.optLong("binned"), o.optString("k").ifEmpty { o.getString("id") }, o.optJSONObject("o")?.let(::blobOf),
-            o.optBoolean("lost"), if (o.has("x")) o.getString("x") else null, if (o.has("e")) o.getString("e") else null
+            o.optBoolean("lost"), if (o.has("x")) o.getString("x") else null, if (o.has("e")) o.getString("e") else null, o.optBoolean("stay")
         )
 
         private fun json(b: Blob): JSONObject = JSONObject()

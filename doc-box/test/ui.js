@@ -53,6 +53,8 @@ const is = (what, got, want) => {
   await p.click('.q >> nth=1 >> [data-a=share]'); await p.click('.q >> nth=1 >> [data-a=save]');
   is('share and download', await calls(p), [['share', '["b"]'], ['download', '["b"]']]);
 
+  is('the first document lies in front', await p.evaluate(() => [...document.querySelectorAll('.holder[data-id=t1] img')].at(-1).style.left === SPOTS[0][0] + '%'), true);
+
   // Holding and carrying
   await hold(p, '.holder[data-id=t1]'); await touch(p, 'touchEnd'); await shot(p, 'topic-menu'); await fits(p, 'topic menu');
   is('holding a topic opens its menu, and letting go keeps it', [await p.isVisible('#menu'), await p.isVisible('[data-a=home]')], [true, false]);
@@ -99,6 +101,7 @@ const is = (what, got, want) => {
   await calls(p);
 
   await p.click('.holder[data-id=t1]'); await shot(p, 'topic'); await fits(p, 'topic');
+  is('a list says how long it is good for, and nothing about files', await p.locator('.row small').allTextContents(), ['2031.3.14 만료']);
   await carry(p, '.row[data-id=b]', '.row[data-id=f]', 'carry-row');
   is('a document moves down', await calls(p), [['order', '["c","f","b"]']]);
   await p.click('[data-a=topicmenu]'); await p.click('[data-a=byname]');
@@ -139,13 +142,13 @@ const is = (what, got, want) => {
   is('the picture is still there while typing in a small pane', await p.evaluate(() => { const l = document.querySelector('.look').getBoundingClientRect(), a = document.activeElement.getBoundingClientRect(); return l.height > 90 && a.top >= l.bottom && a.bottom <= innerHeight; }), true);
   await p.setViewportSize({ width: 416, height: 940 });
   is('leaving asks once', [await back(p), await p.isVisible('#scene')], [true, true]);
-  await calls(p); await p.click('[data-a=vsave]');
+  await calls(p); await p.click('[data-a=dsave]');
   is('values are kept', (await calls(p))[0], ['edit', 'f', '운전면허증', 't1', '[["면허번호","11-00-000000-00"],["만료일","2027.1.5"]]']);
   is('ready to paste', await p.locator('.val .tag').allTextContents(), ['11000000000000'.slice(0, 12), '20270105', '2027-01-05', '270105']);
   is('dates in other ways', await p.evaluate(() => ['14 3월/MAR 2031', '20310230', '2031년 3월 4일', 'M12345678', '02 Jan 2030'].map(v => dateOf(v))), [[2031, 3, 14], null, [2031, 3, 4], null, [2030, 1, 2]]);
 
   // Editor
-  await p.click('[data-a=editor]'); await p.waitForFunction(() => Edit.w); await shot(p, 'edit');
+  await p.click('.name'); await p.click('[data-a=editor]'); await p.waitForFunction(() => Edit.w); await shot(p, 'edit');
   await p.click('[data-t=turn]'); await p.waitForTimeout(150); await p.click('[data-t=crop]'); await p.click('[data-a=eratio] >> nth=1'); await shot(p, 'crop'); await fits(p, 'editor');
   is('a passport shape', await p.evaluate(() => { const c = document.querySelector('.cut').getBoundingClientRect(); return Math.abs(c.width / c.height - 35 / 45) < .01; }), true);
   await p.click('[data-a=eratio] >> nth=0');
@@ -161,12 +164,12 @@ const is = (what, got, want) => {
   await p.click('[data-a=esave]');
   const saved = JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2]);
   is('what is saved', [saved[0].s[0], saved[0].s[1][0], saved[0].s[1][1] > .06], [['turn'], 'crop', true]);
-  is('back on the document', await p.isVisible('.tiles'), true);
+  is('back where the editing began', await p.isVisible('#dn'), true); await back(p); is('and then on the document', await p.isVisible('.name'), true);
   await p.click('[data-a=docmenu]'); await p.click('[data-a=revert]'); await p.click('[data-a=revertgo]'); is('the original can come back', (await calls(p)).at(-1), ['revert', 'f']);
   await home(p); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=c] strong'); await p.click('.big');
   await p.evaluate(() => { document.querySelector('.pages').scrollLeft = 9999; }); await p.waitForTimeout(100);
   is('pages are counted', await p.textContent('#full .count'), '3 / 3'); await back(p);
-  await p.click('[data-a=editor]'); await p.waitForTimeout(100);
+  await p.click('.name'); await p.click('[data-a=editor]'); await p.waitForTimeout(100);
   const bar = async () => { await p.click('[data-t=hide]'); const b = await p.locator('#over').boundingBox(); await p.mouse.move(b.x + 40, b.y + 40); await p.mouse.down(); await p.mouse.move(b.x + 140, b.y + 60, { steps: 3 }); await p.mouse.up(); };
   await bar(); await p.click('[data-a=enext]'); await p.waitForTimeout(80); await bar(); await p.click('[data-t=crop]'); await p.waitForTimeout(80); await p.click('[data-t=crop]'); await bar(); await p.click('[data-t=turn]'); await p.waitForTimeout(80);
   is('a bar that was drawn is never lost by going on', await p.evaluate(() => [Edit.pages[0], Edit.pages[1]].map(x => x.s.map(y => y[0]).join())), ['hide', 'hide,hide,turn']);
@@ -181,16 +184,17 @@ const is = (what, got, want) => {
   };
   const names = async () => {
   // Names, deleting, putting in
-  let p = await open(416, 940); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '여권'); await p.click('.chips [data-t=t0]'); await shot(p, 'names');
-  is('a half-written form asks before it goes', [await back(p), await p.isVisible('#fn')], [true, true]);
-  await calls(p); await p.click('[data-a=put]');
+  let p = await open(416, 940); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await p.click('.name'); is('the name opens everything that can be changed', await p.evaluate(() => ['#dn', '.chips', '#rows', '[data-a=editor]', '[data-a=addpage]'].every(x => document.querySelector('#scene ' + x))), true);
+  await p.fill('#dn', '여권'); await p.click('.chips [data-t=t0]'); await shot(p, 'desk');
+  is('a half-written form asks before it goes', [await back(p), await p.isVisible('#dn')], [true, true]);
+  await calls(p); await p.click('[data-a=dsave]');
   is('name and topic, and the values stay', (await calls(p))[0].slice(0, 4), ['edit', 'b', '여권', 't0']);
-  await p.evaluate(() => { S.full = true; }); await p.click('.tiles [data-a=edit]'); await p.click('[data-a=put]');
-  is('a failure on the phone is told, and nothing closes', [(await p.textContent('#toast')).includes('하지 못했어요'), await p.isVisible('#fn')], [true, true]);
-  await p.evaluate(() => { S.full = false; }); await back(p); errors.splice(0, errors.length, ...errors.filter(e => !e.startsWith('phone: ')));
-  await calls(p); await p.click('.tiles [data-a=del]'); await p.click('#toast button');
+  await p.evaluate(() => { S.full = true; }); await p.click('.name'); await p.fill('#dn', '여권 둘'); await p.click('[data-a=dsave]');
+  is('a failure on the phone is told, and nothing closes', [(await p.textContent('#toast')).includes('하지 못했어요'), await p.isVisible('#dn')], [true, true]);
+  await p.evaluate(() => { S.full = false; }); await back(p); await back(p); errors.splice(0, errors.length, ...errors.filter(e => !e.startsWith('phone: ')));
+  await calls(p); await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=del]'); await p.click('#toast button');
   is('delete and undo', (await calls(p)).filter(c => c[0] !== 'tip'), [['bin', '["b"]'], ['unbin', '["b"]']]);
-  await home(p); await p.click('.q >> nth=0 >> .nm'); await p.click('.tiles [data-a=del]');
+  await home(p); await p.click('.q >> nth=0 >> .nm'); await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=del]');
   await p.evaluate(() => { App.on('hide'); App.on('show', true); });
   is('leaving the app does not make a delete final', (await calls(p)).map(c => c[0]), ['bin']);
   await p.click('[data-a=menu]'); await shot(p, 'menu'); await p.click('[data-a=bins]'); await shot(p, 'bin'); await p.click('[data-a=unbin]');
@@ -211,9 +215,9 @@ const is = (what, got, want) => {
   await p.click('#sheet .btn.w'); await p.waitForTimeout(80);
   is('put in', await calls(p), [['put', '[{"ids":["x1"],"n":"증명사진","t":"t0"}]']]);
   is('and it opens', await p.textContent('#left h2'), '증명사진');
-  await p.click('.tiles [data-a=edit]'); await p.fill('#fn', '쓰던 이름'); await come(p, 2, { 0: { id: 'x2', k: 'y2' }, 1: { id: 'x3', k: 'y3' } });
-  is('files sent from another app wait for the form', await p.inputValue('#fn'), '쓰던 이름');
-  await p.click('[data-a=put]'); await p.waitForTimeout(50); is('and then come', await p.locator('.shots .pg').count(), 2);
+  await p.click('.name'); await p.fill('#dn', '쓰던 이름'); await come(p, 2, { 0: { id: 'x2', k: 'y2' }, 1: { id: 'x3', k: 'y3' } });
+  is('files sent from another app wait for the form', await p.inputValue('#dn'), '쓰던 이름');
+  await p.click('[data-a=dsave]'); await p.waitForTimeout(50); is('and then come', await p.locator('.shots .pg').count(), 2);
   await calls(p); is('one back only warns', [await back(p), await p.isVisible('#sheet')], [true, true]);
   await back(p); is('a second drops', [(await calls(p)).map(c => c[0]), await p.isVisible('#sheet')], [['drop'], false]);
 
@@ -248,7 +252,7 @@ const is = (what, got, want) => {
   await p.click('[data-a=put]'); await p.waitForTimeout(80); await shot(p, 'offer'); await fits(p, 'read values');
   is('values are offered, not stored', [await p.locator('.fv b').allTextContents(), await p.locator('.val').count()], [['900514-1234567', '2019-06-07'], 0]);
   await calls(p); await p.click('[data-a=fyes]'); is('one tap keeps them', (await calls(p))[0][4], '[["주민등록번호","900514-1234567"],["발급일","2019-06-07"]]');
-  await p.click('.tiles [data-a=words]'); await shot(p, 'words'); await calls(p); await p.click('.words button >> nth=1'); is('a piece of the text is copied', await calls(p), [['copyText', '홍길동']]); await back(p);
+  await p.click('.name'); await p.click('[data-a=words]'); await shot(p, 'words'); await calls(p); await p.click('.words button >> nth=1'); is('a piece of the text is copied', await calls(p), [['copyText', '홍길동']]); await back(p); is('the text lies above what is being changed', await p.isVisible('#dn'), true);
   await home(p); await p.fill('#q', '홍길'); is('search finds what is written in it', [await p.locator('#list .row').count(), await p.textContent('.near mark')], [1, '홍길']); await shot(p, 'search'); await home(p);
 
   // Put in before it was read
@@ -261,8 +265,38 @@ const is = (what, got, want) => {
   // Binding what is already here, and the order of pages
   await p.click('.holder[data-id=t1]'); await p.click('[data-a=sel]'); await p.click('.ck >> nth=1'); await p.click('.ck >> nth=2'); await p.click('[data-a=mbind]'); await shot(p, 'bind'); await fits(p, 'bind');
   await calls(p); await p.fill('#fn', '묶음'); await p.click('[data-a=bindgo]'); is('documents are bound', [(await calls(p))[0][0], await p.textContent('#left h2')], ['bind', '묶음']);
-  await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=sheets]'); await p.waitForTimeout(60); await shot(p, 'pages'); await carry(p, '.pg[data-id="0"]', '.pg[data-id="1"]'); await calls(p); await p.click('[data-a=pagesgo]');
+  await p.click('.name'); await p.click('[data-a=sheets]'); await p.waitForTimeout(60); await shot(p, 'pages'); await carry(p, '.pg[data-id="0"]', '.pg[data-id="1"]'); await calls(p); await p.click('[data-a=pagesgo]');
   is('pages change places', (await calls(p))[0], ['pages', 'bound', '[1,0,2,3]']);
+
+  // The phone closed the app while something was half written
+  await home(p); await p.evaluate(() => { const d = S.docs[0]; S.half = [d.id, d.t]; S.draft = JSON.stringify({ id: d.id, n: '반쯤 적은 이름' }); load(); });
+  is('it is written down on return', await p.evaluate(() => [get(S.half[0]).n, get(S.half[0]).t === S.half[1], S.draft, document.querySelector('#toast span').textContent]), ['반쯤 적은 이름', true, '', '적던 것 저장됨']);
+
+  // Shared from another app while a topic is open: it goes where it belongs
+  await home(p); await p.click('.holder[data-id=t2]'); await come(p, 1, { id: 'sh' }); await p.waitForSelector('#fn'); await read(p, 'sh', '주민등록증\n홍길동\n900101-1234568\n2020.05.06.\n서울특별시 종로구청장'); is('a topic that stands open does not catch it', await p.evaluate(() => topicOf(form, outOf(form)[0].g)), await p.evaluate(() => homeOf('주민등록증')));
+  await p.evaluate(() => { App.back(); App.back(); S.taken = []; refresh(); }); await home(p);
+
+  // More pages for what is already here
+  await p.evaluate(() => { S.docs = S.docs.filter(d => d.id !== 'bound'); S.bin = []; S.docs.push({ ...S.docs[0], id: 'g', k: 'g', t: 't2', n: '등록증', pages: 1, f: 'jpg', mime: 'image/jpeg', m: [] }); refresh(); }); await home(p);
+  await p.click('.holder[data-id=t2]'); await p.click('.row[data-id=g] strong'); await p.click('.name'); await p.fill('#dn', '새 등록증'); await p.click('[data-a=addpage]'); await shot(p, 'addpage'); await calls(p); await p.click('#menu [data-how=photos]'); await p.waitForTimeout(60);
+  is('pages are added to a document, and what was written stays', [(await calls(p)).filter(c => c[0] !== 'stash').map(c => c.slice(0, 3)), await p.inputValue('#dn'), await p.textContent('#scene .count'), await p.textContent('#toast span')], [[['pick', 'photos', 'g']], '새 등록증', '2 / 3', '쪽 2개 더함']);
+  await p.click('#scene [data-a=dclose]'); is('but it is not saved before one says so', [await p.isVisible('#dn'), (await calls(p)).filter(c => c[0] === 'edit').length], [true, 0]);
+  await p.click('[data-a=editor]'); await p.waitForFunction(() => Edit.w); await p.click('[data-a=eclose]'); is('it waits behind the picture editor too', [await p.inputValue('#dn'), (await calls(p)).filter(c => c[0] === 'edit').length, await p.isVisible('[data-a=dsave].quiet')], ['새 등록증', 0, false]);
+  // The camera comes back empty, or the phone closes the app meanwhile
+  await p.click('[data-a=addpage]'); await calls(p); await p.evaluate(() => { window.pick0 = Native.pick; Native.pick = () => {}; }); await p.click('#menu [data-how=camera]'); await p.evaluate(() => { Native.pick = pick0; }); is('a sealed copy waits with the phone', JSON.parse((await calls(p)).find(c => c[0] === 'stash')[1]).n, '새 등록증');
+  await p.evaluate(() => App.on('hide')); is('the camera alone saves nothing', (await calls(p)).filter(c => c[0] === 'edit').length, 0);
+  await p.evaluate(() => App.on('show', true)); await calls(p); await p.evaluate(() => App.on('hide')); is('leaving afterwards does', (await calls(p)).filter(c => c[0] === 'edit').map(c => c[2]), ['새 등록증']); await p.evaluate(() => App.on('show', true));
+  await p.fill('#dn', '또 새 이름'); await p.evaluate(() => App.on('joined', JSON.stringify([S.docs.at(-1).id, 'g', 2]))); await p.click('#toast button'); await p.waitForTimeout(60); is('and that can be taken back', [(await calls(p)).map(c => c[0]).filter(c => c !== 'stash'), await p.locator('#scene .count').count(), await p.inputValue('#dn')], [['unbin', 'bin'], 0, '또 새 이름']);
+  await p.click('.chips [data-a=newtopic]'); await p.fill('#tn', '면허'); await p.click('[data-a=tput]'); is('a new topic from here is chosen', await p.textContent('#vals .chips [aria-pressed=true]'), '면허');
+  await p.click('[data-a=dsave]'); is('and kept', (await p.textContent('.meta')).slice(0, 2), '면허'); await p.click('.name');
+  await p.evaluate(() => { S.docs.find(d => d.id === 'g').x = '홍길동\n2020.05.06.'; App.on('read', 'g'); }); is('what is read meanwhile comes in', await p.isVisible('#vals [data-a=words]'), true); await home(p);
+
+  // A PDF with a password
+  await p.click('.holder[data-id=t3]'); await p.click('.row[data-id=s] strong'); await shot(p, 'sealed'); await p.click('[data-a=openpdf]'); is('it asks for the password', (await p.textContent('.wrong')).includes('적어'), true);
+  await p.fill('#pw', '0000'); await p.press('#pw', 'Enter'); is('a wrong one can be tried again', [(await p.textContent('.wrong')).includes('맞지'), await p.isVisible('#pw')], [true, true]); await shot(p, 'sealed-wrong');
+  await p.click('[data-a=peek]'); is('it can be looked at', await p.getAttribute('#pw', 'type'), 'text');
+  await p.fill('#pw', '1234'); await p.click('[data-a=openpdf]'); is('the right one opens it for good', [await p.locator('#pw').count(), await p.textContent('.big .count'), (await p.textContent('.meta')).includes('암호 풀림')], [0, '2쪽', true]);
+  await p.click('[data-a=docmenu]'); await p.click('#menu [data-a=revert]'); await p.click('[data-a=revertgo]'); is('the locked one can come back', await p.isVisible('#pw'), true); await home(p);
 
   // Changing one's mind
   await come(p, 3, { 0: { id: 'y1' }, 1: { id: 'y2' }, 2: { id: 'y3' } }); await p.click('[data-a=shotdrop] >> nth=1'); is('a photo chosen by mistake is left out', [await p.locator('.pg').count(), await p.locator('.out').count()], [2, 2]);
@@ -282,6 +316,18 @@ const is = (what, got, want) => {
   await p.click('[data-a=eapply]'); await p.waitForTimeout(120); is('moved, and still one step', await p.evaluate(() => [Edit.now().s.length, Edit.now().s[0][1] > .1]), [1, true]);
   await p.click('[data-a=eundo]'); await p.waitForTimeout(100); is('undo puts them back', await p.evaluate(() => Edit.now().s[0][1]), .1); await p.evaluate(() => Scene.close());
 
+  // Bound by mistake and let go again: each has its own name and topic back
+  await come(p, 3, { 0: { id: 'y1' }, 1: { id: 'y2' }, 2: { id: 'y3' } }); await p.waitForSelector('.out');
+  { const names = () => p.evaluate(() => outOf(form).map(r => [form.info[r.g].n, tp(topicOf(form, r.g)).n])), want = topics => [['', topics[0]], ['엄마 서류', topics[1]], ['', topics[0]]];
+    await p.fill('.out input >> nth=1', '엄마 서류'); await p.evaluate(() => { const r = outOf(form)[1]; form.info[r.g].t = topics.at(-1).id; form.info[r.g].own = true; }); const ts = await p.evaluate(() => [tp(form.t).n, topics.at(-1).n]);
+    is('names as written', await names(), want(ts)); await p.locator('.link').first().click(); is('the written one is kept', (await names())[0][0], '엄마 서류'); await p.locator('.link').first().click(); is('and given back', await names(), want(ts));
+    await p.click('[data-a=fbind]'); await p.click('[data-a=fbind]'); is('also when all are bound', await names(), want(ts)); }
+  await p.evaluate(() => { App.back(); App.back(); S.taken = []; refresh(); }); await home(p);
+
+  // A second tap on the same spot meets the same button
+  await come(p, 3, {}); await p.waitForTimeout(400); { const at = async () => { const b = await p.locator('.link').first().boundingBox(); return Math.round(b.y); }, y = await at(); await p.locator('.link').first().click(); await p.waitForTimeout(60); const z = await at(); await p.locator('.link').first().click(); await p.waitForTimeout(60); is('binding moves nothing under the finger', [z, await at()], [y, y]); }
+  await p.evaluate(() => { App.back(); App.back(); }); await home(p);
+
   // A name written by hand outlives being bound to the page before
   await come(p, 2, { 0: { id: 'z1' }, 1: { id: 'z2' } }); await p.fill('.out input >> nth=1', '직접 쓴 이름'); await p.click('.link'); is('a written name is kept when bound', await p.inputValue('#fn'), '직접 쓴 이름');
   is('particles follow the word', await p.evaluate(() => ['여행', '신분증', '회사', '서울', 'A'].map(toward)), ['으로', '으로', '로', '로', '로']); await p.evaluate(() => { App.back(); App.back(); S.docs = S.docs.filter(d => !/^z/.test(d.id)); refresh(); }); await home(p);
@@ -290,11 +336,18 @@ const is = (what, got, want) => {
   await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=turn]'); await p.waitForTimeout(120); await p.click('[data-t=flat]'); await p.waitForTimeout(60); await calls(p); await p.click('[data-a=esave]'); await p.waitForTimeout(80);
   is('laid flat when saved', JSON.parse((await calls(p)).find(c => c[0] === 'editSave')[2])[0].s.map(x => x[0]), ['turn', 'flat']); await p.evaluate(() => { if (Scene.open()) Scene.close(); }); await home(p);
 
+  await p.evaluate(() => Edit.open(get('a'))); await p.waitForFunction(() => Edit.w); await p.click('[data-t=flat]'); await p.waitForTimeout(60); await p.click('[data-t=flat]'); await p.waitForTimeout(60); is('looking at the corners alone changes nothing', await p.evaluate(() => [Edit.tool, Edit.changed(), document.querySelector('[data-a=esave]').disabled]), [null, false, true]); await p.evaluate(() => Scene.close()); await home(p);
+
   // What was read and taken out is not offered again
   await p.evaluate(() => { const d = S.docs.find(x => x.id === 'a'); S.m0 = d.m; S.x0 = d.x; d.m = []; d.x = '주민등록증\n홍길동\n900101-1234568\n2020.05.06.\n서울특별시 종로구청장'; refresh(); });
   const offered = () => p.evaluate(() => Read.offer(get('a')).map(x => x[0])); is('there is something to offer', (await offered()).length > 0, true);
-  await p.evaluate(() => Values.open(get('a'))); while (await p.locator('#rows .vr').count()) await p.click('[data-a=vdel] >> nth=0');
-  is('taking all of it out can be saved', await p.isDisabled('[data-a=vsave]'), false); await p.click('[data-a=vsave]'); is('and it stays out', await offered(), []);
+  const all = await offered(), stored = () => p.evaluate(() => get('a').m.map(x => x[0]));
+  await p.evaluate(() => Desk.open(get('a'))); await p.fill('#dn', '새 이름'); await p.click('[data-a=dsave]'); is('a new name alone confirms no number', [await stored(), await offered()], [[], all]);
+  await p.evaluate(() => Desk.open(get('a'))); await p.fill('#rows .v >> nth=0', '900101-1234567'); await p.click('[data-a=editor]'); await p.waitForFunction(() => Edit.w); await p.click('[data-a=eclose]'); await p.click('[data-a=dsave]'); is('what was put right is kept, the rest is still asked', [await stored(), await offered()], [all.slice(0, 1), all.slice(1)]);
+  await p.evaluate(() => Desk.open(get('a'), 'rows')); is('who comes to check them saves them all', await p.isVisible('[data-a=dsave]:not(.quiet)'), true); await p.click('[data-a=dsave]'); is('at one touch', [(await stored()).sort(), await offered()], [[...all].sort(), []]);
+  await p.evaluate(() => { get('a').m = []; S.docs.find(x => x.id === 'a').m = []; refresh(); });
+  await p.evaluate(() => Desk.open(get('a'))); while (await p.locator('#rows .vr').count()) await p.click('[data-a=vdel] >> nth=0');
+  await p.click('[data-a=dsave]'); is('and it stays out', await offered(), []);
   await p.evaluate(() => { const d = S.docs.find(x => x.id === 'a'); d.m = S.m0; d.x = S.x0; refresh(); }); await home(p);
 
   // Black bars are taken back one at a time, and thrown away only after a second thought
@@ -304,8 +357,8 @@ const is = (what, got, want) => {
   await p.click('[data-a=eclose]'); is('bars are not lost at one touch', await p.evaluate(() => Edit.box?.length), 2); await p.click('[data-a=eclose]'); is('but at a second', await p.evaluate(() => Edit.tool), null); await p.evaluate(() => Scene.close()); await home(p);
 
   // Enter saves once, and the sheet stays closed
-  await p.click('.pic[data-id=a]'); await p.click('.tiles [data-a=edit]'); await p.press('#sheet input', 'Enter'); await p.waitForTimeout(80); is('Enter does not open the sheet again', await p.isHidden('#sheet h2'), true);
-  is('the menu holds everything one can do', await p.evaluate(() => ['edit', 'pin', 'del', 'editor'].every(a => docMenu(get('a')).includes(`data-a="${a}"`))), true);
+  await p.click('.pic[data-id=a]'); await p.click('.name'); await p.click('.chips [data-a=newtopic]'); await p.fill('#tn', '새것'); await p.press('#tn', 'Enter'); await p.waitForTimeout(80); is('Enter does not open the sheet again', await p.isHidden('#sheet h2'), true);
+  is('the menu holds each thing once', await p.evaluate(() => ['d', 's'].map(i => [...docMenu(get(i)).matchAll(/data-a="(\w+)"/g)].map(m => m[1]).join())), ['pin,openwith,del', 'pin,openwith,del']);
   is('two digits are enough for a year', await p.evaluate(() => ['27.1.5', '270105', '2027-01-05'].map(v => expiry({ m: [['만료일', v]] })?.text).every((x, i, a) => x && x === a[0])), true); await home(p);
   };
   const rest = async () => {
@@ -349,10 +402,10 @@ const is = (what, got, want) => {
   p = await open(416, 940, { docs: [] }); await shot(p, 'empty'); await fits(p, 'empty');
   p = await open(404, 297); await shot(p, 'split-home'); await fits(p, 'split home');
   p = await open(884, 1000); await shot(p, 'fold'); await fits(p, 'unfolded');
-  await calls(p); await p.click('#right .tiles [data-a=del]'); await p.waitForTimeout(50);
-  is('nothing slides under a second tap on delete', [(await calls(p)).map(c => c[0]), await p.locator('#right .tiles').count()], [['bin'], 0]);
+  await calls(p); await p.click('#right [data-a=docmenu]'); await p.click('#menu [data-a=del]'); await p.waitForTimeout(50);
+  is('nothing slides under a second tap on delete', [(await calls(p)).map(c => c[0]), await p.locator('#right .name').count()], [['bin'], 0]);
   await p.click('.holder[data-id=t2]'); is('the other side shows this topic', await p.textContent('#right h2'), '<img src=x onerror=alert(1)>'); // a name is text, never markup
-  await p.click('#right [data-a=values]'); await p.click('[data-k=발급일]'); await shot(p, 'fold-values'); await fits(p, 'unfolded values'); await p.click('[data-a=vclose]');
+  await p.click('#right .name'); await p.click('[data-k=발급일]'); await shot(p, 'fold-values'); await fits(p, 'unfolded values'); await p.click('[data-a=dclose]');
   await p.click('.row strong'); await p.setViewportSize({ width: 384, height: 832 }); await p.waitForTimeout(200); is('folding keeps the document', await p.isVisible('#left .big'), true);
   p = await open(884, 1000, {}, true); await shot(p, 'fold-dark');
   p = await open(416, 940, {}, true); await p.click('.holder[data-id=t1]'); await p.click('.row[data-id=b] strong'); await shot(p, 'doc-dark');
@@ -363,7 +416,7 @@ const is = (what, got, want) => {
     const p = await open(416, 940, {}, false, false, font); await shot(p, 'text-home' + font); await fits(p, `home with text ${font} times as large`);
     is('no name is under the add button', await p.evaluate(() => { const l = document.querySelector('#left'); l.scrollTop = 1e6; const a = document.querySelector('#add').getBoundingClientRect(); return [...document.querySelectorAll('.film b')].every(b => { const r = b.getBoundingClientRect(); return r.right < a.left || r.bottom < a.top; }); }), true);
     await p.click('.holder[data-id=t1]'); await shot(p, 'text-topic' + font); await fits(p, 'topic'); await p.click('.row[data-id=b] strong'); await shot(p, 'text-doc' + font); await fits(p, 'document');
-    await p.click('[data-a=docmenu]'); await shot(p, 'text-menu' + font); await fits(p, 'menu'); await back(p); await p.click('.vh [data-a=values]'); await shot(p, 'text-values' + font); await fits(p, 'values'); await back(p); await p.click('[data-a=editor]'); await p.waitForTimeout(100); await p.click('[data-t=hide]'); await shot(p, 'text-edit' + font);
+    await p.click('[data-a=docmenu]'); await shot(p, 'text-menu' + font); await fits(p, 'menu'); await back(p); await p.click('.name'); await shot(p, 'text-desk' + font); await fits(p, 'desk'); await p.click('[data-a=editor]'); await p.waitForTimeout(100); await p.click('[data-t=hide]'); await shot(p, 'text-edit' + font);
   }
   await Promise.all([main(), names(), putting(), rest(), sizes(), large(1.3), large(2)]);
   is('no page errors', errors, []);

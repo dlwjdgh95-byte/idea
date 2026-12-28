@@ -68,7 +68,7 @@ const Drag = {
   begin(el, at) {
     const box = el.closest('[data-sort]'), all = [...box.querySelectorAll('[data-hold]')];
     const across = box.scrollWidth > box.clientWidth + 1 && getComputedStyle(box).overflowX !== 'visible';
-    Object.assign(Drag, { el, box, all, at, now: at, pane: box.closest('.pane,#sheet'), across, from: all.indexOf(el), slot: all.indexOf(el) });
+    Object.assign(Drag, { el, box, all, at, now: at, pane: box.closest('.pane,#sheet,#vals'), across, from: all.indexOf(el), slot: all.indexOf(el) });
     Drag.scroll0 = Drag.scrolled();
     Drag.rects = all.map(x => x.getBoundingClientRect());
     box.classList.add('sorting');
@@ -155,15 +155,16 @@ const Zoom = {
   watch: new ResizeObserver(all => all.forEach(({ target: i }) => {
     const z = i.parentNode;
     if (!z?.classList.contains('in')) return;
-    const { s, x, y, w } = z.zoom, k = i.offsetWidth / w;
-    if (k && k !== 1) Zoom.set(z, s / k, x, y);
+    const { x, y, w } = z.zoom, now = i.offsetWidth * z.zoom.s;
+    // Measured against what the fingers made of it: on the way to its new size a window can be very small for a moment.
+    if (now && Math.abs(now - w) > 1) { Zoom.set(z, w / i.offsetWidth, x, y); z.zoom.w = w; }
   })),
   set(z, s, x, y, soft) {
     const w = z.clientWidth, h = z.clientHeight, i = z.firstElementChild;
     s = Math.min(10, Math.max(1, s));
     const mx = Math.max(0, (i.offsetWidth * s - w) / 2), my = Math.max(0, (i.offsetHeight * s - h) / 2);
     Zoom.watch.observe(i);
-    z.zoom = { s, w: i.offsetWidth, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
+    z.zoom = { s, w: i.offsetWidth * s, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
     i.style.transition = soft && !calm() ? 'transform .22s cubic-bezier(.2,0,0,1)' : '';
     i.style.transform = s === 1 ? '' : `translate(${z.zoom.x}px,${z.zoom.y}px) scale(${s})`;
     z.classList.toggle('in', s > 1);

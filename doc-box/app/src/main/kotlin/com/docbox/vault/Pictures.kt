@@ -1,21 +1,28 @@
 package com.docbox.vault
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
 import android.system.Os
 import android.system.OsConstants
 import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 /** What a file turned out to be, after looking at its bytes and not at its name. */
 class Looked(val bytes: ByteArray, val mime: String, val ext: String, val pages: Int, val w: Int, val h: Int, val thumb: ByteArray?)
 
+@SuppressLint("NewApi") // asked for in unlock()
 object Pictures {
     private const val THUMB = 640
 
@@ -79,6 +86,23 @@ object Pictures {
 
     fun render(pdf: ByteArray, n: Int, longest: Int): Page =
         page(pdf, n, longest).let { Page(jpg(it.bitmap, 88), it.pages, it.bitmap.width, it.bitmap.height) }
+
+    /** The same PDF without its password. A SecurityException when the word is wrong, null when this phone cannot do it. */
+    fun unlock(pdf: ByteArray, word: String): ByteArray? {
+        val new = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+        if (!new && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) < 13) return null
+        val how = LoadParams.Builder().setPassword(word).build()
+        val out = Os.memfd_create("open", 0)
+        try {
+            // Both close what they are given.
+            val (from, to) = memory(pdf) to ParcelFileDescriptor.dup(out)
+            if (new) PdfRenderer(from, how).use { it.write(to, true) } else PdfRendererPreV(from, how).use { it.write(to, true) }
+            Os.lseek(out, 0, OsConstants.SEEK_SET)
+            return FileInputStream(out).readBytes()
+        } finally {
+            Os.close(out)
+        }
+    }
 
     /** PdfRenderer wants a real file; this one exists only in memory, never on disk. */
     private fun memory(bytes: ByteArray): ParcelFileDescriptor {

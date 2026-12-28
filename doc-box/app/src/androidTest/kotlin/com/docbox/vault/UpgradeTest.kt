@@ -37,7 +37,7 @@ class UpgradeTest {
 
     @Test fun check() {
         assumeTrue(step == "check")
-        assertEquals("1.2", c.packageManager.getPackageInfo(c.packageName, 0).versionName)
+        assertEquals("1.3", c.packageManager.getPackageInfo(c.packageName, 0).versionName)
         val v = Vault.get(c)
         val d = v.pinned.single()
         assertEquals("여권" to "신분증", d.name to v.topics.single { it.id == d.topic }.name)

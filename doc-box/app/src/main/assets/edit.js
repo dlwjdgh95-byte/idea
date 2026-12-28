@@ -1,9 +1,9 @@
 'use strict';
-// Two screens over everything: the picture editor, and writing down values while looking at the picture.
+// Two screens over everything: the desk, where all that belongs to a document is changed, and the picture editor.
 
 const range = (v, a, b) => Math.min(b, Math.max(a, v));
 const scene = (html, back, cls = '') => { hideToast(); closeMenu(); const s = $('#scene'); s.className = cls; s.innerHTML = html; s.hidden = false; s.querySelector('h2').tabIndex = -1; s.querySelector('h2').focus(); Scene.back = back; };
-const Scene = { back: null, open: () => !$('#scene').hidden, close() { $('#scene').hidden = true; $('#scene').innerHTML = ''; Scene.back = null; Edit.d = Values.d = null; next(); } };
+const Scene = { back: null, open: () => !$('#scene').hidden, close() { $('#scene').hidden = true; $('#scene').innerHTML = ''; Scene.back = null; Edit.d = Desk.d = null; next(); } };
 
 // The editor. Every tool adds one step, the phone redraws the page with all steps, and undo removes the last one.
 
@@ -13,11 +13,12 @@ const TINTS = [['', '원래 색'], ['clear', '선명하게'], ['paper', '흰 종
 
 const Edit = {
   d: null,
-  open(d) {
+  open(d, page = 0) {
+    Desk.d = null;
     // What was done before can be changed again: the edits are kept beside the original.
-    Object.assign(Edit, { d, page: 0, pages: d.e ? JSON.parse(d.e) : {}, done: [], tool: null, box: null, again: null });
+    Object.assign(Edit, { d, page, pages: d.e ? JSON.parse(d.e) : {}, done: [], tool: null, box: null, again: null });
     Edit.was = Edit.sum();
-    scene(`<div class="ebar"><button class="ib" data-a="eclose" aria-label="닫기">${ic('x')}</button><h2>편집</h2>
+    scene(`<div class="ebar"><button class="ib" data-a="eclose" aria-label="닫기">${ic('x')}</button><h2>사진 편집</h2>
       <button class="ib" data-a="eundo" aria-label="하나 되돌리기">${ic('undo')}</button><button class="btn" data-a="esave">저장</button></div>
       <div id="stage"><div class="wrap"><img alt="" draggable="false"><div id="over"></div></div></div>
       ${d.pages > 1 ? `<div class="pager"><button class="ib" data-a="eprev" aria-label="앞 쪽">${ic('back')}</button><span></span><button class="ib flip" data-a="enext" aria-label="다음 쪽">${ic('back')}</button></div>` : ''}
@@ -69,15 +70,15 @@ const Edit = {
     Edit.show();
   },
 
-  /** A frame or a bar that was set but not applied counts when the person goes on to something else. */
-  settle() { if (Edit.touched) Edit.apply(); else if (Edit.tool) Edit.pick(null); },
+  /** A frame or a bar that was set but not applied counts when the person goes on to something else. Corners that were only found count when saving. */
+  settle(saving) { if (Edit.touched || saving && Edit.guess) Edit.apply(); else if (Edit.tool) Edit.pick(null); },
   turnTo(page) { Edit.settle(); Edit.page = page; Edit.view = { s: 1, x: 0, y: 0 }; Edit.show(); },
 
   pick(t) {
     const p = Edit.now(), i = p.s.findIndex(x => x[0] === 'flat'), was = Edit.again;
     if (was) { p.s = was.s; Edit.again = null; }
     Edit.tool = t;
-    Edit.touched = false;
+    Edit.touched = Edit.guess = false;
     Edit.ratio = 0;
     Edit.box = t === 'crop' ? [0, 0, 1, 1] : t === 'flat' ? Edit.corners() : t === 'hide' ? [] : null;
     $('#over').innerHTML = '';
@@ -89,16 +90,16 @@ const Edit = {
       return Edit.show();
     }
     if (was) return Edit.show();
-    // Corners that were found count as set, so going on or saving lays the page flat. Without any the person has to set them.
-    if (t === 'flat') Edit.touched = Edit.found;
+    if (t === 'flat') Edit.guess = Edit.found;
     if (t) Edit.draw();
     Edit.tools();
   },
   corners() { const a = Phone.corners(Edit.d.id, Edit.page, JSON.stringify(Edit.now())); Edit.found = !!a; return a ? JSON.parse(a) : [.1, .1, .9, .1, .9, .9, .1, .9]; },
   tools() {
     document.querySelectorAll('.tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === Edit.tool));
-    $('[data-a=eundo]').disabled = !Edit.done.length && !Edit.touched;
-    $('[data-a=esave]').disabled = !Edit.changed() && !Edit.touched;
+    const set = Edit.touched || Edit.guess || !!Edit.again;
+    $('[data-a=eundo]').disabled = !Edit.done.length && !set;
+    $('[data-a=esave]').disabled = !Edit.changed() && !set;
     const t = Edit.tool, go = `<button class="ib yes" data-a="eapply" aria-label="적용" ${t === 'hide' && !Edit.box.length || t === 'crop' && !Edit.touched ? 'disabled' : ''}>${ic('check')}</button>`;
     $('#opts').innerHTML = !t ? (Edit.d.o && !Edit.changed() ? '<button class="tag" data-a="erevert">원본으로</button>' : '')
       : t === 'tint' ? `<div class="tags">${TINTS.map(([c, l]) => `<button class="tag" data-a="etint" data-c="${c}" aria-pressed="${Edit.now().c === c}">${l}</button>`).join('')}</div>`
@@ -207,7 +208,8 @@ const Edit = {
     if (!Edit.grab) return;
     Edit.grab = null;
     Edit.touched = true;
-    if (Edit.tool === 'hide') { Edit.box = Edit.box.filter(b => b[2] > .008 && b[3] > .004); Edit.touched = !!Edit.box.length; Edit.draw(); }
+    if (Edit.tool === 'hide') { // A quick stroke along a line of writing covers the line.
+      Edit.box = Edit.box.filter(b => b[2] > .008).map(([x, y, w, h]) => h < .025 ? [x, range(y - (.03 - h) / 2, 0, .97), w, .03] : [x, y, w, h]); Edit.touched = !!Edit.box.length; Edit.draw(); }
     Edit.tools();
     if ($('#lens')) $('#lens').hidden = true;
   },
@@ -229,10 +231,10 @@ const Edit = {
     if (Edit.tool === 'hide' && Edit.box.length && !twice(Edit.box, '한 번 더 누르면 버려요')) return;
     if (Edit.tool && Edit.tool !== 'tint') return Edit.pick(null);
     if (Edit.changed() && !twice(Edit, '한 번 더 누르면 버려요')) return;
-    Phone.editStop(); Scene.close();
+    Phone.editStop(); Scene.close(); Desk.again();
   },
   save() {
-    Edit.settle();
+    Edit.settle(true);
     Phone.editSave(Edit.d.id, JSON.stringify(Edit.pages));
   },
 };
@@ -270,27 +272,76 @@ function expiry(d) {
   const m = d.m.find(([k, v]) => /만료|유효|expir/i.test(k) && day(v));
   if (!m) return null;
   const [y, mo, da] = day(m[1]), left = Math.ceil((new Date(y, mo - 1, da) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-  return { text: left < 0 ? '만료됨' : left <= 183 ? (left ? `${left}일 뒤 만료` : '오늘 만료') : `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')} 만료`, soon: left <= 183 };
+  return { text: `${y}.${mo}.${da} ${left < 0 ? '만료됨' : left ? '만료' : '오늘 만료'}${left > 0 && left <= 183 ? ` (${left}일 남음)` : ''}`, soon: left <= 183 };
 }
 
-const Values = {
+/** Name, topic, pages and values of one document, beside its picture. */
+const Desk = {
   d: null,
-  open(d) {
-    Values.d = d;
-    scene(`<div class="ebar"><button class="ib" data-a="vclose" aria-label="닫기">${ic('x')}</button><h2>정보</h2><button class="btn" data-a="vsave">저장</button></div>
-      <div class="look">${d.pages ? pagesOf(d) : `${none('file', '')}`}</div>
-      <div id="vals"><div id="rows"></div><div class="tags" id="pre"></div></div>`, Values.leave, 'viewing');
-    d.m.forEach(([k, v]) => Values.row(k, v));
-    Values.offered = Read.offer(d).map(x => x[0]);
-    Read.offer(d).forEach(([k, v, sure]) => Values.row(k, v, false, sure ? 'yes' : 'ask'));
-    Values.was = JSON.stringify(Values.read());
-    Values.presets(); Values.check();
+  /** The document to come back to from the picture editor. */
+  home: '',
+  open(d, at, draft, page = 0) {
+    Desk.d = d; Desk.sure = at === 'rows' || !!draft?.sure; Desk.home = ''; Desk.draft = null; Desk.away = false; Desk.unstash();
+    const kit = (a, i, l) => `<button data-a="${a}" data-id="${d.id}">${ic(i)}<span>${l}</span></button>`;
+    scene(`<div class="ebar"><button class="ib" data-a="dclose" aria-label="닫기">${ic('x')}</button><h2>편집</h2><button class="btn" data-a="dsave">저장</button></div>
+      <div class="look">${d.pages ? pagesOf(d) : `<div class="only">${img(d)}</div>`}</div>
+      <div id="vals">${d.pages ? `<div class="kit">${kit('editor', 'tune', '사진 편집')}${kit('addpage', 'plus', '쪽 더하기')}${d.pages > 1 ? kit('sheets', 'pages', '쪽 순서') : ''}</div>` : ''}
+        <label for="dn">이름</label><input id="dn" maxlength="80" autocomplete="off" value="${esc(d.n)}">${chips(d.t)}
+        <div class="vh"><h3>정보</h3>${d.x ? `<button class="tag" data-a="words" data-id="${d.id}">${ic('text')}읽은 글자</button>` : ''}</div>
+        <div id="rows"></div><div class="tags" id="pre"></div></div>`, Desk.leave, 'viewing');
+    d.m.forEach(([k, v]) => Desk.row(k, v));
+    Desk.offered = Read.offer(d).map(x => x[0]);
+    Read.offer(d).forEach(([k, v, sure]) => Desk.row(k, v, false, sure ? 'yes' : 'ask'));
+    Desk.was = Desk.sum();
+    // What was written before the picture or the pages were changed, and not kept yet.
+    if (draft && 'n' in draft) $('#dn').value = draft.n;
+    if (draft && 'm' in draft) { $('#rows').innerHTML = ''; draft.m.forEach(([k, v, read]) => Desk.row(k, v, false, read)); }
+    if (draft && 't' in draft && topics.some(t => t.id === draft.t)) Desk.topic(draft.t);
+    Desk.presets(); Desk.mark();
+    Desk.watch.disconnect(); Desk.watch.observe($('#vals'));
+    if (page) $('#scene .pages').scrollLeft = page * $('#scene .pages').clientWidth;
+    if (at === 'rows') $('#vals').scrollTop = $('#vals .vh').offsetTop - $('#vals').offsetTop;
   },
-  check() { const b = $('[data-a=vsave]'); const now = JSON.stringify(Values.read()); if (b) b.disabled = now === JSON.stringify(Values.d.m) && now === Values.was; },
+  /** A keyboard takes half of the room: the field one writes in stays in sight. */
+  watch: new ResizeObserver(() => { const a = document.activeElement; if (a.closest('#vals')) a.scrollIntoView({ block: 'nearest' }); }),
+  /** Comes back after the picture was edited. */
+  again() { const d = Desk.home && get(Desk.home); Desk.home = ''; if (d) Desk.open(d, '', Desk.draft); },
+  /** Only the save button writes a document down. Until then, what was written waits here while another screen is open. */
+  draft: null,
+  hold() {
+    const now = Desk.now(), was = JSON.parse(Desk.was), draft = {};
+    ['n', 't', 'm'].forEach((k, i) => { if (JSON.stringify(now[i]) !== JSON.stringify(was[i])) draft[k] = now[i]; });
+    if (draft.m) draft.m = Desk.rows();
+    draft.sure = Desk.sure;
+    Desk.draft = draft;
+    Desk.stash();
+  },
+  /** The phone keeps a sealed copy meanwhile, for when it closes or locks the app. */
+  stashed: false,
+  stash() {
+    if (!Desk.changed()) return;
+    const [n, t] = Desk.now(), w = JSON.parse(Desk.was), m = Desk.kept();
+    Phone.stash(JSON.stringify({ id: Desk.d.id, ...n && n !== w[0] && { n }, ...t !== w[1] && { t }, ...JSON.stringify(m) !== JSON.stringify(Desk.d.m) && { m } })); Desk.stashed = true;
+  },
+  unstash() { if (Desk.stashed) { Phone.stash(''); Desk.stashed = false; } },
+  /** Writes such a copy down after all. */
+  late(s) {
+    if (!s || Desk.d || Desk.draft) return;
+    const p = JSON.parse(s), d = get(p.id);
+    if (!d) return Phone.stash('');
+    Phone.edit(d.id, p.n || d.n, topics.some(t => t.id === p.t) ? p.t : d.t, JSON.stringify(p.m || d.m)); Phone.stash(''); Desk.stashed = false;
+    refresh(); toast('적던 것 저장됨');
+  },
+  /** The phone has read it in the meantime. What is being written stays as it is. */
+  fresh(d) {
+    if (Desk.d?.id !== d.id || Desk.changed() || form || $('#vals').contains(document.activeElement)) return;
+    const y = $('#vals').scrollTop; Desk.open(d); $('#vals').scrollTop = y;
+  },
+  topic(t) { document.querySelectorAll('#vals .chips [data-t]').forEach(c => c.setAttribute('aria-pressed', c.dataset.t === t)); Desk.mark(); },
   row(k = '', v = '', focus, read = '') {
     const r = document.createElement('div');
     r.className = `vr ${read}`;
-    r.innerHTML = `<input class="k" maxlength="20" placeholder="이름" aria-label="정보 이름"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="빼기">${ic('x')}</button>`;
+    r.innerHTML = `<input class="k" maxlength="20" placeholder="항목" aria-label="항목"><input class="v" maxlength="200" placeholder="값" aria-label="값" autocapitalize="off"><button class="ib" data-a="vdel" aria-label="빼기">${ic('x')}</button>`;
     r.querySelectorAll('input').forEach(i => { i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('autocorrect', 'off'); });
     const [a, b] = r.querySelectorAll('input');
     a.value = k; b.value = v;
@@ -301,22 +352,44 @@ const Values = {
   },
   presets() {
     const used = [...document.querySelectorAll('#rows .k')].map(i => i.value);
-    $('#pre').innerHTML = PRESETS.filter(p => !used.includes(p)).map(p => `<button class="tag" data-a="vadd" data-k="${p}">${p}</button>`).join('') + '<button class="tag" data-a="vadd" data-k="">직접 쓰기</button>';
+    $('#pre').innerHTML = PRESETS.filter(p => !used.includes(p)).map(p => `<button class="tag" data-a="vadd" data-k="${p}">${ic('plus')}${p}</button>`).join('') + `<button class="tag" data-a="vadd" data-k="">${ic('plus')}직접 적기</button>`;
   },
-  read: () => [...document.querySelectorAll('#rows .vr')].map(r => [...r.querySelectorAll('input')].map(i => i.value.trim())).filter(([, v]) => v),
+  /** [label, value, 'yes' or 'ask' while it is only what the phone has read]. */
+  rows: () => [...document.querySelectorAll('#rows .vr')].map(r => [...[...r.querySelectorAll('input')].map(i => i.value.trim()), r.classList[1] || '']).filter(([, v]) => v),
+  read: () => Desk.rows().map(([k, v]) => [k, v]),
+  /** What the phone has read counts once the person came to look at it, took one out, or wrote in it. Saving a new name alone does not confirm a number. */
+  sure: false,
+  gone: () => { const k = Desk.read().map(x => x[0]); return Desk.offered.some(o => !k.includes(o)); },
+  kept: () => { const all = Desk.sure || Desk.gone(); return Desk.rows().filter(([, , read]) => all || !read).map(([k, v]) => [k, v]); },
+  now: () => [$('#dn').value.trim(), $('#vals .chips [aria-pressed=true]')?.dataset.t || Desk.d.t, Desk.read()],
+  sum: () => JSON.stringify(Desk.now()),
+  changed: () => Desk.sum() !== Desk.was,
+  /** What was read and not kept yet counts as well. */
+  unsaved: () => Desk.changed() || JSON.stringify(Desk.kept()) !== JSON.stringify(Desk.d.m),
+  /** The save button is quiet while there is nothing to save. */
+  mark() {
+    const some = Desk.unsaved(), b = $('[data-a=dclose]');
+    $('[data-a=dsave]').classList.toggle('quiet', !some);
+    b.innerHTML = ic(some || !Desk.put ? 'x' : 'back');
+  },
+  /** Pages or the picture were changed since it was opened. That is kept already. */
+  put: false,
   write() {
-    const d = get(Values.d.id) || Values.d; // a name may have been read in the meantime
-    const a = Values.read(), no = 'no' + d.k;
-    Phone.edit(d.id, d.n, d.t, JSON.stringify(a));
+    const d = get(Desk.d.id) || Desk.d, [n, t] = Desk.now(), m = Desk.kept(), no = 'no' + d.k;
+    Phone.edit(d.id, n || d.n, t, JSON.stringify(m));
+    Desk.was = Desk.sum();
     // What was read and taken out here is not offered again.
-    if (!tips.includes(no) && Values.offered.some(k => !a.some(x => x[0] === k))) { Phone.tip(no); tips.push(no); }
+    if (!tips.includes(no) && Desk.gone()) { Phone.tip(no); tips.push(no); }
   },
-  save() { Values.write(); Scene.close(); refresh(); toast('저장됨'); },
-  leave() {
-    if (JSON.stringify(Values.read()) !== Values.was && !twice(Values, '한 번 더 누르면 버려요')) return;
-    Scene.close();
-    refresh();
+  save() {
+    if (!$('#dn').value.trim()) return wrong('#dn', '이름을 적어 주세요');
+    const some = Desk.unsaved();
+    if (some) Desk.write();
+    Desk.close(); if (some) toast('저장됨');
   },
-  /** Away from the app: what was typed is kept, in case it locks. */
-  keep() { if (Values.d && JSON.stringify(Values.read()) !== Values.was) { Values.write(); Values.was = JSON.stringify(Values.read()); Values.kept = true; } },
+  close() { const { id } = Desk.d; Desk.draft = null; Desk.unstash(); Scene.close(); go(0, () => { refresh(); const d = get(id); if (d) settle(d); }); },
+  leave() { if (!Desk.changed() || twice(Desk, Desk.put ? '한 번 더 누르면 적은 것만 버려요' : '한 번 더 누르면 버려요')) Desk.close(); },
+  /** When the app goes away, what was written is kept, and said so on return. Not for the camera, which comes straight back. */
+  away: false,
+  keep() { if (!Desk.d || Desk.away || !Desk.changed()) return false; Desk.write(); refresh(); Desk.d = get(Desk.d.id) || Desk.d; return true; },
 };

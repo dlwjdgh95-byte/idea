@@ -24,6 +24,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -65,6 +66,10 @@ class MainActivity : Activity() {
     @Volatile private var at = ""
     private var backupWord: String? = null
     private var restoreFrom: Uri? = null
+    /** The document that gets the pages now being chosen, or "". */
+    private var into = ""
+    /** New files on their way into a document. The page does not ask what to do with them. */
+    private val joining = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The page now open in the editor, small enough to redraw at once. */
     private var draft: Pair<String, Bitmap>? = null
 
@@ -73,14 +78,16 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        setRecentsScreenshotEnabled(false)
         applySettings()
         if (state == null) HandoutProvider.shot(this).delete()
         restoreFrom = state?.getString("restoreFrom")?.let(Uri::parse)
         at = state?.getString("at").orEmpty()
+        into = state?.getString("into").orEmpty()
 
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
+            // The password of a PDF is used once. No other app is to offer to keep it.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             isVerticalScrollBarEnabled = false
             settings.apply {
                 javaScriptEnabled = true
@@ -122,6 +129,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out)
         out.putString("restoreFrom", restoreFrom?.toString())
         out.putString("at", at)
+        out.putString("into", into)
     }
 
     override fun onStart() {
@@ -149,7 +157,9 @@ class MainActivity : Activity() {
 
     private fun applySettings() {
         Session.load(this)
-        window.setFlags(if (Session.noShots) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
+        if (Session.noShots) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // The picture in the list of recent apps gives away what a lock hides.
+        setRecentsScreenshotEnabled(!Session.noShots && !Session.locks)
     }
 
     override fun onDestroy() {
@@ -208,13 +218,16 @@ class MainActivity : Activity() {
     }
 
     /** The topics stand in the share sheet of other apps, and in the menu of the app's icon. Not while a lock hides them. */
-    private fun publish() = runCatching {
-        val m = getSystemService(ShortcutManager::class.java)
+    private fun publish() {
+        runCatching { shortcuts(getSystemService(ShortcutManager::class.java)) }
+    }
+
+    private fun shortcuts(m: ShortcutManager) {
         if (Session.locks) {
             val old = m.getShortcuts(ShortcutManager.FLAG_MATCH_CACHED or ShortcutManager.FLAG_MATCH_PINNED or ShortcutManager.FLAG_MATCH_DYNAMIC).map { it.id }
             m.removeAllDynamicShortcuts()
             m.removeLongLivedShortcuts(old)
-            return@runCatching m.disableShortcuts(old)
+            return m.disableShortcuts(old)
         }
         val all = vault.topics.take(minOf(4, m.maxShortcutCountPerActivity)).mapIndexed { i, t ->
             ShortcutInfo.Builder(this, "t:" + t.id).setShortLabel(t.name).setLongLabel(t.name).setRank(i)
@@ -255,7 +268,8 @@ class MainActivity : Activity() {
         takeIn(uris.filter { it.scheme == "content" && it.authority?.substringAfter('@')?.startsWith(packageName) == false })
     }
 
-    private fun takeIn(uris: List<Uri>, after: () -> Unit = {}) {
+    /** [into] is the document that these become pages of, or "" for new ones. */
+    private fun takeIn(uris: List<Uri>, into: String = "", after: () -> Unit = {}) {
         if (uris.isEmpty()) return
         tell("busy", true)
         later("읽지 못한 파일이에요") {
@@ -269,16 +283,23 @@ class MainActivity : Activity() {
                 got += vault.take(raw, nameOf(u), contentResolver.getType(u))
             } catch (e: Exception) { bad++ }
             after()
-            tell("busy", false)
             val photos = if (Session.tidy) got.filter { it.mime == "image/jpeg" || it.mime == "image/png" } else emptyList()
             rough += photos.map { it.id }
-            if (got.isNotEmpty()) tell("taken", got.size)
+            val pages = got.filter { it.pages > 0 }.map { it.id }
+            val whole = if (pages.isEmpty() || vault.doc(into)?.stage != "") null else try {
+                joining += pages
+                photos.forEach(::tidy)
+                vault.bind(listOf(into) + pages)
+            } finally { joining -= pages.toSet() }
+            tell("busy", false)
+            if (whole != null) tell("joined", JSONArray(listOf(whole.id, into, whole.pages - vault.doc(into)!!.pages)).toString())
+            if (got.size > (if (whole == null) 0 else pages.size)) tell("taken", got.size)
             if (bad > 0) tell("say", when {
                 full() -> FULL
                 big -> "50MB 넘는 파일 ${bad}개 빠짐"
                 else -> "못 읽은 파일 ${bad}개 빠짐"
             })
-            photos.forEach(::tidy)
+            if (whole == null) photos.forEach(::tidy)
             readOn()
         }
     }
@@ -323,13 +344,15 @@ class MainActivity : Activity() {
         picking = false // a picker that covers only part of the screen never stops this one
         val word = backupWord
         if (code == BACKUP) backupWord = null
+        val whole = into
+        if (code == CAMERA || code == PICK) into = ""
         if (result != RESULT_OK) {
             if (code == CAMERA) HandoutProvider.shot(this).delete()
             return
         }
         when (code) {
-            CAMERA -> takeIn(listOf(HandoutProvider.SHOT)) { HandoutProvider.shot(this).delete() }
-            PICK -> takeIn(data?.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
+            CAMERA -> takeIn(listOf(HandoutProvider.SHOT), whole) { HandoutProvider.shot(this).delete() }
+            PICK -> takeIn(data?.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data), whole)
             BACKUP -> {
                 val to = data?.data ?: return
                 if (word == null) {
@@ -368,14 +391,14 @@ class MainActivity : Activity() {
             else JSONObject().put("locked", false)
                 .put("topics", JSONArray(v.topics.map(Vault::json)))
                 .put("docs", JSONArray(v.docs.map(Vault::json)))
-                .put("taken", JSONArray(v.unnamed.map(Vault::json)))
+                .put("taken", JSONArray(v.unnamed.filter { it.id !in joining }.map(Vault::json)))
                 .put("bin", JSONArray(v.bin.map(Vault::json)))
                 .put("backup", v.backedUp)
                 .put("tips", JSONArray(tips.all.keys.toList()))
                 .put("restoring", restoreFrom != null)
                 .put("away", Session.away).put("noShots", Session.noShots).put("lock", Session.locks).put("tidy", Session.tidy)
                 .put("secure", Session.secure(this@MainActivity))
-                .put("at", at).put("want", want).put("rough", JSONArray(rough.toList()))
+                .put("at", at).put("want", want).put("draft", v.draft).put("rough", JSONArray(rough.toList()))
                 .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
                 .toString()
         } catch (e: Exception) {
@@ -420,6 +443,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun unbin(s: String) = opened { vault.unbin(ids(s)) }
 
         @JavascriptInterface fun at(s: String) { at = s }
+        @JavascriptInterface fun stash(s: String) = opened { vault.draft = s }
         /** The new files have their topic. */
         @JavascriptInterface fun wanted() { want = "" }
 
@@ -466,6 +490,23 @@ class MainActivity : Activity() {
         @JavascriptInterface fun corners(id: String, page: Int, s: String): String = opened {
             runCatching { Corners.find(Edit.of(JSONObject(s)).on(base(id, page))) }.getOrNull()?.joinToString(",", "[", "]").orEmpty()
         }
+        /** The password is used once, to keep the PDF without it. It is written nowhere. */
+        @JavascriptInterface fun openPdf(id: String, word: String) = opened {
+            val d = vault.doc(id) ?: return@opened
+            tell("busy", true)
+            later("열 수 없는 PDF예요") {
+                val pdf = try { Pictures.unlock(vault.bytes(id), word) } catch (e: SecurityException) {
+                    tell("busy", false)
+                    return@later tell("wrongWord", id)
+                }
+                if (pdf == null) { tell("busy", false); return@later tell("say", "이 폰의 안드로이드가 오래돼 열지 못해요") }
+                if (vault.doc(id)?.blob != d.blob) return@later tell("busy", false)
+                if (!vault.opened(id, pdf)) throw IOException("no pages")
+                tell("busy", false)
+                tell("pdfOpen", id)
+                readOn()
+            }
+        }
         /** Several documents become one with pages. */
         @JavascriptInterface fun bind(s: String, name: String) = opened {
             tell("busy", true)
@@ -489,9 +530,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun editStop() { draft = null }
         @JavascriptInterface fun revert(id: String) = opened { vault.revert(id); readOn() }
 
-        @JavascriptInterface fun topics(s: String) = opened { vault.setTopics(JSONArray(s).objects().map(Vault::topicOf)); publish() }
+        // Nothing here may give back a Result: Kotlin then writes the function under another name, and the page looks for it in vain.
+        @JavascriptInterface fun topics(s: String): Unit = opened { vault.setTopics(JSONArray(s).objects().map(Vault::topicOf)); publish() }
 
-        @JavascriptInterface fun pick(how: String) = when (how) {
+        /** [to] is the document that gets more pages, or "" for something new. */
+        @JavascriptInterface fun pick(how: String, to: String) = opened { into = to; choose(how) }
+        private fun choose(how: String) = when (how) {
             "camera" -> {
                 val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, HandoutProvider.SHOT)
                 i.clipData = ClipData.newRawUri("", HandoutProvider.SHOT)
@@ -580,7 +624,7 @@ class MainActivity : Activity() {
                     contentResolver.openInputStream(from)!!.use { Backup.read(vault, word, it.buffered()) }
                 } catch (e: Seal.BadSeal) {
                     tell("busy", false)
-                    return@later tell("restoreBad", "비밀번호가 다르거나 파일이 상했어요")
+                    return@later tell("restoreBad", "암호가 다르거나 파일이 상했어요")
                 } catch (e: Backup.NotABackup) {
                     restoreFrom = null
                     tell("busy", false)
