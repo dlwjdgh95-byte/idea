@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">보관함</string>
+    <string name="put_in">보관함에 넣기</string>
+    <string name="unlock_title">보관함 열기</string>
+    <string name="picker_summary">자주 쓰는 서류</string>
+</resources>
