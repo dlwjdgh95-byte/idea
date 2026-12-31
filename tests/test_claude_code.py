@@ -145,8 +145,55 @@ def test_a_cancelled_call_takes_its_child_processes_down_too(tmp_path):
 
 
 @needs_proc
-@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
-def test_stopping_the_council_from_outside_stops_the_model_calls(tmp_path, stop):
+def test_a_call_cancelled_while_it_starts_leaves_nothing_behind(tmp_path, monkeypatch):
+    binary, children = _slow_cli(tmp_path)
+    real = asyncio.create_subprocess_exec
+
+    async def slow_start(*args, **kw):
+        proc = await real(*args, **kw)
+        while not any(children.iterdir()):
+            await asyncio.sleep(0.02)
+        started.set()
+        await asyncio.sleep(0.1)  # the command already runs, but its pipes are not connected yet
+        return proc
+
+    async def go():
+        call = asyncio.ensure_future(ClaudeCodeClient(binary=binary, workdir=str(tmp_path)).complete("m", []))
+        await started.wait()
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    started = asyncio.Event()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", slow_start)
+    asyncio.run(asyncio.wait_for(go(), 15))
+    assert _all_gone(children)
+
+
+def test_a_stop_is_not_lost_when_the_command_fails_to_start(tmp_path, monkeypatch):
+    async def failing_start(*args, **kw):
+        started.set()
+        await asyncio.sleep(0.05)
+        raise OSError("cannot start")
+
+    async def go():
+        call = asyncio.ensure_future(ClaudeCodeClient(binary="claude", workdir=str(tmp_path)).complete("m", []))
+        await started.wait()
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    started = asyncio.Event()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", failing_start)
+    asyncio.run(asyncio.wait_for(go(), 15))
+
+
+@needs_proc
+@pytest.mark.parametrize(("stop", "code"), [
+    (signal.SIGTERM, 143), (signal.SIGHUP, 143), (signal.SIGQUIT, 143), (signal.SIGINT, 130)])
+def test_stopping_the_council_from_outside_stops_the_model_calls(tmp_path, stop, code):
+    if signal.getsignal(stop) is signal.SIG_IGN:
+        pytest.skip("this signal is ignored here (nohup), and the council respects that")
     binary, children = _slow_cli(tmp_path)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CLAUDE_BIN": binary, "PYTHONPATH": str(ROOT)}
     run = subprocess.Popen(
@@ -158,7 +205,7 @@ def test_stopping_the_council_from_outside_stops_the_model_calls(tmp_path, stop)
         _, err = run.communicate(timeout=15)
     finally:
         run.kill()
-    assert run.returncode == 143 and "중단했습니다" in err and _all_gone(children)
+    assert run.returncode == code and "Traceback" not in err and "중단했습니다" in err and _all_gone(children)
     assert not (tmp_path / "runs").exists()
 
 

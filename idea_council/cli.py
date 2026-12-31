@@ -216,10 +216,10 @@ def save_run(out: pathlib.Path, result: CouncilResult, idea_url: str | None) -> 
 
 
 async def _stoppable(work: Coroutine[Any, Any, CouncilResult]) -> CouncilResult:
-    """Run the council so that a stop from outside (kill, a closed terminal) cancels it. The model CLIs
+    """Run the council so that a stop from outside (kill, a closed terminal, Ctrl-\\) cancels it. The model CLIs
     run in process groups of their own, so the signal does not reach them: cancelling kills them."""
     task = asyncio.ensure_future(work)
-    for name in ("SIGTERM", "SIGHUP"):
+    for name in ("SIGTERM", "SIGHUP", "SIGQUIT"):
         number = getattr(signal, name, None)
         if number is None or signal.getsignal(number) is not signal.SIG_DFL:  # nohup ignores SIGHUP: keep that
             continue
@@ -254,9 +254,9 @@ def main(argv: list[str] | None = None) -> int:
     council = Council(llm, config, previous_roles=previous_roles(out))
     try:
         result = asyncio.run(_stoppable(council.run(args.question, context, ideas, verify=not args.no_verify)))
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, KeyboardInterrupt) as exc:
         _warn("중단했습니다. 결과를 저장하지 않았습니다.")
-        return 143
+        return 130 if isinstance(exc, KeyboardInterrupt) else 143
     save_run(out, result, args.idea_url)
     sys.stdout.write(to_markdown(result) + "\n")
     return 1 if result.chairman_error else 0
