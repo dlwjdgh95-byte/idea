@@ -26,6 +26,7 @@ from .parsing import (
     SCORE_KEYS,
     Review,
     as_list,
+    is_true,
     last_json_block,
     parse_review,
     strip_json_blocks,
@@ -80,14 +81,6 @@ class CouncilResult:
     next_questions: list[str] = field(default_factory=list)
     chairman: str = ""
     chairman_error: str | None = None
-
-
-def _norm(text: str) -> str:
-    return " ".join(text.lower().split())
-
-
-def _is_true(value: Any) -> bool:
-    return value is True or str(value).strip().lower() == "true"
 
 
 _PUNCT = re.compile(r"[\W_]+", re.UNICODE)
@@ -271,12 +264,9 @@ class Council:
         return [r for r in results if isinstance(r, ReviewRecord)]  # a crashed reviewer just casts no vote
 
     # Stage 2.5 ---------------------------------------------------------------
-    def claims_to_verify(self, answers: list[MemberAnswer], reviews: list[ReviewRecord]) -> list[str]:
-        """Pick claims for the gate: those both key and flagged first, then suspect and key claims
-        taken in turn so neither kind crowds out the other. Near-duplicates are merged."""
-        return [text for text, _ in self.select_claims(answers, reviews)]
-
     def select_claims(self, answers: list[MemberAnswer], reviews: list[ReviewRecord]) -> list[tuple[str, bool]]:
+        """Pick (claim, is key) pairs for the gate: those both key and flagged first, then suspect and key
+        claims taken in turn so neither kind crowds out the other. Near-duplicates are merged."""
         flagged: dict[str, int] = {}
         for record in reviews:
             for claims in record.review.suspect_claims.values():
@@ -294,7 +284,7 @@ class Council:
 
     @staticmethod
     def key_claims(answers: list[MemberAnswer]) -> list[str]:
-        return [str(c["text"]) for a in answers for c in a.claims if _is_true(c.get("key"))]
+        return [str(c["text"]) for a in answers for c in a.claims if is_true(c.get("key"))]
 
     async def gate(self, claims: list[str], context: str) -> list[ClaimCheck]:
         results = await asyncio.gather(*(self.verifier.verify(c, context) for c in claims), return_exceptions=True)

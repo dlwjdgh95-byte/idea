@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
@@ -22,7 +23,6 @@ OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 class Completion:
     model: str
     text: str
-    citations: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
 
     @property
@@ -50,24 +50,6 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def _citations(message: dict[str, Any]) -> list[dict[str, Any]]:
-    """Collect url citations if the provider returned annotations.
-
-    The council never trusts these alone; they are only kept as extra leads
-    next to the evidence list the verifier is asked to return.
-    """
-    found: list[dict[str, Any]] = []
-    for ann in message.get("annotations") or []:
-        if not isinstance(ann, dict) or ann.get("type") != "url_citation":
-            continue
-        inner = ann.get("url_citation") if isinstance(ann.get("url_citation"), dict) else ann
-        if inner.get("url"):
-            found.append(
-                {"url": inner["url"], "title": inner.get("title", ""), "content": inner.get("content", "")}
-            )
-    return found
-
-
 def _parse_response(model: str, resp: httpx.Response) -> Completion:
     """Turn a 200 response into a Completion; bad bodies become errors, never exceptions."""
     try:
@@ -87,18 +69,63 @@ def _parse_response(model: str, resp: httpx.Response) -> Completion:
     message = choice.get("message")
     if not isinstance(message, dict):
         return Completion(model=model, text="", error="unexpected message shape")
-    return Completion(model=model, text=_content_text(message.get("content")), citations=_citations(message))
+    return Completion(model=model, text=_content_text(message.get("content")))
+
+
+async def with_retries(ask: Callable[[], Awaitable[tuple[Completion, bool]]], max_retries: int) -> Completion:
+    """Call ``ask`` until it gives an answer, waiting 2 s, 4 s, ... in between.
+
+    ``ask`` returns (completion, whether a failure is worth another try). The guest member has its own
+    loop (:mod:`idea_council.guest`): it also follows ``retry-after`` and a time budget.
+    """
+    delay = 2.0
+    completion, again = await ask()
+    for _ in range(max_retries - 1):
+        if completion.ok or not again:
+            break
+        await asyncio.sleep(delay)
+        delay *= 2
+        completion, again = await ask()
+    return completion
+
+
+def retryable_status(status: int) -> bool:
+    """Time-outs, rate limits and server trouble; a bad key, model id or request fails the same way again."""
+    return status in (408, 429) or status >= 500
+
+
+async def post_once(
+    client: httpx.AsyncClient,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    model: str,
+    parse: Callable[[str, httpx.Response], Completion],
+) -> tuple[Completion, bool]:
+    """One chat request, in the shape :func:`with_retries` expects. ``parse`` reads a 200 response."""
+    try:
+        resp = await client.post(url, json=payload, headers=headers)
+    except httpx.HTTPError as exc:
+        return Completion(model=model, text="", error=f"{type(exc).__name__}: {exc}"), True
+    if resp.status_code == 200:
+        return parse(model, resp), True  # an error inside a 200 is often a transient upstream one
+    error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+    return Completion(model=model, text="", error=error), retryable_status(resp.status_code)
+
+
+def model_list_json(resp: httpx.Response) -> Any:
+    """The body of a model-list response. Raises httpx.HTTPError when it is refused or not JSON."""
+    resp.raise_for_status()
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise httpx.DecodingError("model list is not JSON") from exc
 
 
 async def missing_models(models: tuple[str, ...] | list[str], timeout_s: float = 30.0) -> list[str]:
     """Return the model ids OpenRouter does not list. Raises httpx.HTTPError if the list is unreachable."""
     async with httpx.AsyncClient(timeout=timeout_s) as client:
-        resp = await client.get(OPENROUTER_MODELS_URL)
-        resp.raise_for_status()
-        try:
-            data = resp.json()
-        except ValueError as exc:
-            raise httpx.DecodingError("model list is not JSON") from exc
+        data = model_list_json(await client.get(OPENROUTER_MODELS_URL))
         listed = {m.get("id") for m in (data.get("data") if isinstance(data, dict) else None) or [] if isinstance(m, dict)}
     return [m for m in models if m not in listed]
 
@@ -111,7 +138,6 @@ class OpenRouterClient:
         timeout_s: float = 180.0,
         max_retries: int = 3,
         web_search_max_results: int = 5,
-        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.api_key = api_key or os.environ.get("OPENROUTER_API_KEY")
         if not self.api_key:
@@ -119,7 +145,6 @@ class OpenRouterClient:
         self.timeout_s = timeout_s
         self.max_retries = max_retries
         self.web_search_max_results = web_search_max_results
-        self.extra_headers = extra_headers or {}
 
     async def complete(
         self,
@@ -136,30 +161,8 @@ class OpenRouterClient:
                     "parameters": {"max_results": self.web_search_max_results},
                 }
             ]
-        headers = {"Authorization": f"Bearer {self.api_key}", **self.extra_headers}
-
-        delay = 2.0
-        last_error = "unknown error"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            for attempt in range(self.max_retries):
-                try:
-                    resp = await client.post(OPENROUTER_URL, json=payload, headers=headers)
-                except httpx.HTTPError as exc:
-                    last_error = f"{type(exc).__name__}: {exc}"
-                else:
-                    if resp.status_code == 200:
-                        completion = _parse_response(model, resp)
-                        if completion.ok:
-                            return completion
-                        last_error = completion.error or last_error  # retry: often transient upstream errors
-                        if attempt + 1 < self.max_retries:
-                            await asyncio.sleep(delay)
-                            delay *= 2
-                        continue
-                    last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
-                    if resp.status_code not in (408, 429) and resp.status_code < 500:
-                        break  # not retryable
-                if attempt + 1 < self.max_retries:
-                    await asyncio.sleep(delay)
-                    delay *= 2
-        return Completion(model=model, text="", error=last_error)
+            return await with_retries(
+                lambda: post_once(client, OPENROUTER_URL, payload, headers, model, _parse_response), self.max_retries
+            )

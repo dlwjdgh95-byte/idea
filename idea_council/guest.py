@@ -1,14 +1,7 @@
 """Seat a guest member from a third vendor through a free OpenAI-compatible endpoint.
 
-What is free (checked 2026-12-08):
-
-* NVIDIA's API catalog (build.nvidia.com, ``NVIDIA_API_KEY``) serves Kimi K3.1 Pro, the strongest
-  open-weight model on the Artificial Analysis index (47, against 28 for GPT-6 Luna and 4 for
-  gpt-oss-120b). It is a trial service and is often overloaded, so MiniMax M3.1 Flash and Mistral
-  Large 4, on the same key, stand in when it fails.
-* Groq's free plan (``GROQ_API_KEY``) serves OpenAI's open-weight gpt-oss-120b: steady but weak.
-* No current GPT is free: GitHub Models was retired on 2026-07-30, OpenRouter lists no free OpenAI
-  model, and Mistral's free mode has no API.
+Which endpoints are free, which models they serve and why those were picked is noted at
+``GUEST_PROVIDERS`` in :mod:`idea_council.config`.
 
 The endpoint is the first of those whose key is set. Any other OpenAI-compatible endpoint works
 with ``GUEST_BASE_URL``, ``GUEST_API_KEY`` and ``GUEST_MODELS`` (the first model is the member, the
@@ -30,7 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .config import GUEST_PROVIDERS, guest_base_url, guest_models
-from .llm import Completion, _parse_response
+from .llm import Completion, _parse_response, model_list_json, retryable_status
 
 MAX_RETRY_WAIT_S = 90.0  # per-minute limits clear within a minute; a longer wait means a daily cap
 
@@ -122,11 +115,7 @@ async def missing_guest_models(
             )
         except asyncio.TimeoutError as exc:
             raise httpx.ReadTimeout(f"model list timed out after {timeout_s:.0f}s") from exc
-        resp.raise_for_status()
-        try:
-            data = resp.json()
-        except ValueError as exc:
-            raise httpx.DecodingError("model list is not JSON") from exc
+        data = model_list_json(resp)
     rows = data.get("data") if isinstance(data, dict) else None
     if not isinstance(rows, list):  # not a model list at all: say so instead of calling every model missing
         raise httpx.DecodingError("model list has an unexpected shape")
@@ -228,7 +217,7 @@ class GuestClient:
                     last_error = _http_error(resp, self.api_key)
                     if resp.status_code in (401, 403):
                         return Completion(model=model, text="", error=last_error), True
-                    if resp.status_code not in (408, 429) and resp.status_code < 500:
+                    if not retryable_status(resp.status_code):
                         break  # bad model id, request too large: the same call fails again
                     if resp.status_code == 429:
                         wait = _retry_after(resp, delay)  # the limit says when it clears

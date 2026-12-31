@@ -23,7 +23,8 @@ import shutil
 import tempfile
 from typing import Any
 
-from .llm import Completion
+from .llm import Completion, with_retries
+from .process import run_cli
 
 WEB_TOOLS = "WebSearch,WebFetch"
 MAX_SYSTEM_PROMPT_CHARS = 100_000  # stays well under Linux's 128 KiB limit for one argument
@@ -101,21 +102,18 @@ class ClaudeCodeClient:
             cmd += ["--system-prompt", system]
         return cmd
 
-    async def _run_once(self, cmd: list[str], prompt: str) -> tuple[int | None, str, str]:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=self.workdir,
-        )
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(prompt.encode("utf-8")), self.timeout_s)
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            raise
-        return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    async def _ask(self, model: str, cmd: list[str], prompt: str) -> tuple[Completion, bool]:
+        async with self._semaphore:
+            try:
+                code, out, err = await run_cli(cmd, timeout_s=self.timeout_s, cwd=self.workdir, stdin=prompt)
+            except asyncio.TimeoutError:
+                return Completion(model=model, text="", error=f"timed out after {self.timeout_s:.0f}s"), True
+            except OSError as exc:  # the binary cannot start; retrying will not help
+                return Completion(model=model, text="", error=f"{type(exc).__name__}: {exc}"), False
+        completion = parse_cli_output(model, out)
+        if completion.ok and code != 0:
+            completion = Completion(model=model, text="", error=f"exit {code}: {err[:300]}")
+        return completion, True
 
     async def complete(
         self,
@@ -128,22 +126,4 @@ class ClaudeCodeClient:
         if len(system) > MAX_SYSTEM_PROMPT_CHARS:
             return Completion(model=model, text="", error="system prompt too long for the CLI")
         cmd = self.command(model, system, web_search=web_search)
-        delay = 2.0
-        last_error = "unknown error"
-        for attempt in range(self.max_retries):
-            async with self._semaphore:
-                try:
-                    code, out, err = await self._run_once(cmd, prompt)
-                except asyncio.TimeoutError:
-                    last_error = f"timed out after {self.timeout_s:.0f}s"
-                except OSError as exc:  # the binary cannot start; retrying will not help
-                    return Completion(model=model, text="", error=f"{type(exc).__name__}: {exc}")
-                else:
-                    completion = parse_cli_output(model, out)
-                    if completion.ok and code == 0:
-                        return completion
-                    last_error = completion.error or f"exit {code}: {err[:300]}"
-            if attempt + 1 < self.max_retries:
-                await asyncio.sleep(delay)
-                delay *= 2
-        return Completion(model=model, text="", error=last_error)
+        return await with_retries(lambda: self._ask(model, cmd, prompt), self.max_retries)

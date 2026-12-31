@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from .council import CouncilResult
+from .parsing import norm
 from .prompts import LINK_TYPES, ROLES
 
 PATH_LABEL = {"path1": "경로1 권위 출처", "path2": "경로2 독립 교차 확인", "none": "미통과"}
@@ -72,7 +73,7 @@ def _judgement(check: Any) -> str:
 
 def notion_claim_rows(result: CouncilResult, idea_page_url: str | None = None) -> list[dict[str, Any]]:
     today = dt.datetime.now(dt.timezone.utc).date().isoformat()
-    key = {" ".join(k.lower().split()) for k in result.key_claims}
+    key = {norm(k) for k in result.key_claims}
     rows = []
     for c in result.checks:
         v = c.verdict
@@ -83,7 +84,7 @@ def notion_claim_rows(result: CouncilResult, idea_page_url: str | None = None) -
             "주장": c.claim,
             "판정": _judgement(c),
             "확신도(%)": None if c.error else v.confidence / 100,  # a failed check has no confidence
-            "중요도": "핵심" if c.key or " ".join(c.claim.lower().split()) in key else "보조",
+            "중요도": "핵심" if c.key or norm(c.claim) in key else "보조",
             "검증 경로": PATH_LABEL[v.path],
             "출처 등급": GRADE_LABEL[best],
             "독립 출처 수": v.independent_contra if v.label == "반박됨" else v.independent_support,

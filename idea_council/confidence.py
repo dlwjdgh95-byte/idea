@@ -18,6 +18,8 @@ from dataclasses import dataclass, replace
 from typing import Literal
 from urllib.parse import unquote, urlparse
 
+from .parsing import PLACEHOLDERS, norm
+
 Grade = Literal["A", "B", "C"]
 Stance = Literal["support", "contradict"]
 Path = Literal["path1", "path2", "none"]
@@ -140,7 +142,6 @@ class Evidence:
 class Group:
     best_grade: Grade
     primary: bool
-    urls: tuple[str, ...]
     # False only when every member was opened and its quote could not be confirmed
     # (checked starts with "unchecked"). "" means no source check ran, e.g. in tests.
     confirmed: bool = True
@@ -164,10 +165,6 @@ class Verdict:
         return self.confidence >= PASS_THRESHOLD
 
 
-def _norm(value: str) -> str:
-    return " ".join(value.lower().split())
-
-
 _SUBDOMAIN = re.compile(r"^(?:(?:www|m|mobile|amp|en|ko|english)\.)+(?=[^.]+\.[^.]+)")
 
 
@@ -188,8 +185,11 @@ _DOI_TAIL = re.compile(
 # bioRxiv/medRxiv append a version (…123456v2) to the URL but not to the DOI. Other publishers can have a
 # real DOI that ends in v<digits>, so the version is only stripped for 10.1101.
 _BIORXIV_VERSION = re.compile(r"^(10\.1101/[\d.]*\d)v\d+$", re.IGNORECASE)
-_ARXIV = re.compile(r"arxiv(?:\.org/(?:abs|pdf|html)/|[:\s]\s*(?:id\s*)?)(\d{4}\.\d{4,5})", re.IGNORECASE)
-_BARE_ARXIV = re.compile(r"^\s*(\d{4}\.\d{4,5})(?:v\d+)?\s*$")
+_ARXIV_ID = r"(\d{4}\.\d{4,5})"
+_ARXIV_PATH = r"\.org/(?:abs|pdf|html)/"
+ARXIV_URL = re.compile(rf"arxiv{_ARXIV_PATH}{_ARXIV_ID}", re.IGNORECASE)
+_ARXIV = re.compile(rf"arxiv(?:{_ARXIV_PATH}|[:\s]\s*(?:id\s*)?){_ARXIV_ID}", re.IGNORECASE)
+_BARE_ARXIV = re.compile(rf"^\s*{_ARXIV_ID}(?:v\d+)?\s*$")
 
 
 _NATURE = re.compile(r"nature\.com/articles/([a-z0-9.\-]+)", re.IGNORECASE)
@@ -209,13 +209,18 @@ def doi_of(url: str) -> str | None:
     return trimmed if "/" in trimmed and trimmed.split("/", 1)[1] else doi
 
 
+def arxiv_doi(arxiv_id: str) -> str:
+    """The DataCite DOI of an arXiv paper, the name OpenAlex knows it by."""
+    return "10.48550/arxiv." + arxiv_id
+
+
 def work_id(url: str) -> str | None:
     """A key for 'the same paper' across mirrors: DOI (arXiv ids mapped to their DataCite DOI).
 
     Accepts URLs and origin text such as 'arXiv:2306.05685', 'arXiv 2306.05685' or a bare id."""
     arxiv = _ARXIV.search(url) or _BARE_ARXIV.match(url)
     if arxiv:
-        return "10.48550/arxiv." + arxiv.group(1)
+        return arxiv_doi(arxiv.group(1))
     doi = doi_of(url)
     return doi.lower() if doi else None
 
@@ -229,18 +234,15 @@ PLATFORM_OPERATORS: tuple[str, ...] = (
 )
 
 
-_PLACEHOLDERS = frozenset({"", "?", "unknown", "n/a", "na", "none", "null", "-", "없음", "모름", "미상", "알 수 없음"})
-
-
 def _field(value: str) -> str:
     """Operator/origin text, with placeholders the model writes for 'don't know' treated as missing."""
     text = value.strip()
-    return "" if _norm(text) in _PLACEHOLDERS else text
+    return "" if norm(text) in PLACEHOLDERS else text
 
 
 def _is_platform(operator: str) -> bool:
     """Exact platform names only ("PubMed", "PubMed (NLM)"); "IEEE Standards Association" is a real operator."""
-    op = _norm(operator)
+    op = norm(operator)
     return any(op == p or op.startswith((p + " (", p + "(")) for p in PLATFORM_OPERATORS)
 
 
@@ -265,7 +267,7 @@ def independent_groups(evidence: list[Evidence]) -> list[Group]:
         op, origin = _field(item.operator), _field(item.origin)
         keys = []
         if origin:
-            keys.append("origin:" + _norm(origin))
+            keys.append("origin:" + norm(origin))
             # An origin that names a paper (DOI, arXiv id, doi.org link) is that paper, whatever
             # the wording: news stories about a study share its origin with the study itself.
             origin_work = work_id(origin)
@@ -274,7 +276,7 @@ def independent_groups(evidence: list[Evidence]) -> list[Group]:
         url_work = work_id(item.url) if item.url else None
         paper = bool(item.work or url_work)
         if op and not _is_platform(op):
-            keys.append("op:" + _norm(op))
+            keys.append("op:" + norm(op))
         # Two pages of the same site share an operator, except on hosting platforms where
         # unrelated authors publish side by side, and except for papers (the work key covers them).
         domain = _domain(item.url) if item.url else ""
@@ -300,7 +302,6 @@ def independent_groups(evidence: list[Evidence]) -> list[Group]:
         Group(
             best_grade="A" if any(e.grade == "A" for e in members) else "B",
             primary=any(e.primary and e.grade == "A" for e in members),
-            urls=tuple(e.url for e in members),
             confirmed=not all(e.checked.startswith("unchecked") for e in members),
             shown=any(_shown(e) for e in members),
         )

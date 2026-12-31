@@ -125,7 +125,7 @@ def test_key_claims_are_not_crowded_out_and_keep_their_flag():
     config = CouncilConfig(members=MEMBERS, chairman="c", verifier="v", max_claims_to_verify=4)
     council = Council(FakeLLM(), config, verifier=Verifier(FakeLLM(), "v", check_urls=False))
     answers = [MemberAnswer("m/a", "critic", "t", [{"text": "합계출산율은 0.72명이다.", "key": True},
-                                                   {"text": "핵심 주장 둘", "key": "true"}])]
+                                                   {"text": "핵심 주장 둘", "key": "yes"}])]
     suspects = {"A": ["서울 인구는 천만이다", "GPT-5는 2024년 출시", "화성에 물이 있다", "커피는 수명을 늘린다",
                    "비트코인은 2009년 시작", "한국 GDP는 세계 10위", "달은 매년 멀어진다", "꿀은 상하지 않는다"] + ["합계출산율은 0.72명이다"]}
     reviews = [ReviewRecord("m/b", {"A": "m/a"}, Review(ranking=["A"], suspect_claims=suspects))]

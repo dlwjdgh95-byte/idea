@@ -21,9 +21,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .confidence import Evidence, Verdict, assess, doi_of, work_id
+from .confidence import ARXIV_URL, Evidence, Verdict, arxiv_doi, assess, doi_of, work_id
 from .llm import LLM
-from .parsing import as_list, last_json_block
+from .parsing import PLACEHOLDERS, as_list, is_true, last_json_block, norm
 from .prompts import verify_messages
 
 
@@ -55,12 +55,6 @@ def _stance(value: Any) -> str | None:
     return None
 
 
-def _flag(value: Any) -> bool:
-    if value is True or (isinstance(value, int) and not isinstance(value, bool) and value == 1):
-        return True
-    return str(value).strip().lower() in ("true", "yes", "y", "1", "예")
-
-
 def _to_evidence(item: dict[str, Any]) -> Evidence | None:
     url = str(item.get("url", "")).strip()
     grade = str(item.get("grade", "C")).strip().upper()[:1]
@@ -73,8 +67,8 @@ def _to_evidence(item: dict[str, Any]) -> Evidence | None:
         stance=stance,  # type: ignore[arg-type]
         operator=str(item.get("operator", "")).strip(),
         origin=str(item.get("origin", "")).strip(),
-        primary=_flag(item.get("primary")),
-        conflict_of_interest=_flag(item.get("conflict_of_interest")),
+        primary=is_true(item.get("primary")),
+        conflict_of_interest=is_true(item.get("conflict_of_interest")),
         quote=str(item.get("quote", "")).strip(),
     )
 
@@ -92,14 +86,13 @@ _NO_SEARCH = (  # phrases that only make sense about the search itself
     "검색은 수행하지", "검색을 수행하지",
 )
 _NO_SEARCH_WHOLE = ("not performed", "not done", "skipped", "생략", "수행하지 않음", "안 함")
-_EMPTY = frozenset({"n/a", "na", "none", "null", "-", "없음", "해당 없음"})
 
 
 def counter_searched(text: str) -> bool:
     """The rule's path 2 needs a counter-evidence search. Only an explicit 'no search' phrase, or an
     empty/placeholder note, means none was done; '반박 근거는 존재하지 않음' is a search result."""
-    t = " ".join(text.lower().split())
-    if not t or t in _EMPTY:
+    t = norm(text)
+    if t in PLACEHOLDERS:
         return False
     if any(m in t for m in _NO_SEARCH):
         return False
@@ -217,16 +210,15 @@ def _openalex_abstract(work: dict[str, Any]) -> str:
     return " ".join(words[i] for i in sorted(words))
 
 
-_ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})", re.IGNORECASE)
 _PMID = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pubmed)/(\d+)", re.IGNORECASE)
 _PMCID = re.compile(r"/(PMC\d+)", re.IGNORECASE)
 
 
 def work_lookup(url: str) -> tuple[str, str] | None:
     """(OpenAlex id kind, value) for a paper URL: DOI, PubMed id or PMC id."""
-    arxiv = _ARXIV_URL.search(url)
+    arxiv = ARXIV_URL.search(url)
     if arxiv:  # OpenAlex knows arXiv papers by their DataCite DOI, which joins them to the journal copy
-        return "doi", "10.48550/arxiv." + arxiv.group(1)
+        return "doi", arxiv_doi(arxiv.group(1))
     doi = doi_of(url)
     if doi:
         return "doi", doi
@@ -461,7 +453,7 @@ class Verifier:
         evidence = [e for e in (_to_evidence(x) for x in as_list(data.get("evidence")) if isinstance(x, dict)) if e]
         # The flag counts only if the verifier also listed a credible rebuttal (grade A/B, no conflict of
         # interest), judged before the source check so a rebuttal page that could not be fetched still counts.
-        rebuttal = _flag(data.get("rebuttal_found")) and any(
+        rebuttal = is_true(data.get("rebuttal_found")) and any(
             e.stance == "contradict" and e.grade in ("A", "B") and not e.conflict_of_interest for e in evidence
         )
         dropped: list[str] = []

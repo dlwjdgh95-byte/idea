@@ -13,6 +13,22 @@ _ANY_LABEL = re.compile(r"(?:응답|Response)\s*([A-Z])\b")
 SCORE_KEYS = ("accuracy", "evidence", "novelty", "feasibility")
 
 
+#: What models write for "nothing here" or "don't know".
+PLACEHOLDERS = frozenset(
+    {"", "?", "unknown", "n/a", "na", "none", "null", "-", "없음", "해당 없음", "모름", "미상", "알 수 없음"}
+)
+
+
+def norm(text: str) -> str:
+    """Lowercase with single spaces, for comparing what models wrote."""
+    return " ".join(text.lower().split())
+
+
+def is_true(value: Any) -> bool:
+    """A yes/no field in model JSON, which may come as true, 1, "true", "yes" or "예"."""
+    return str(value).strip().lower() in ("true", "yes", "y", "1", "예")
+
+
 def as_list(value: Any) -> list[Any]:
     """Model JSON is loose: a bare string means a one-item list, anything else non-list means none."""
     if isinstance(value, list):

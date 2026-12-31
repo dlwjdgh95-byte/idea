@@ -9,9 +9,9 @@ Prints the answer of the first model that gives one. The last line on stderr
 says which: "guest: answered by <model>".
 
 Standard library only, so it runs from a fresh clone in any project session.
-The endpoint is the first of these whose key is set:
-  NVIDIA_API_KEY  NVIDIA's API catalog: Kimi K3.1 Pro, then MiniMax M3.1 Flash, then Mistral Large 4
-  GROQ_API_KEY    Groq's free plan: OpenAI's open-weight gpt-oss-120b
+The endpoint is the first in PROVIDERS below whose key is set: NVIDIA's API catalog
+(NVIDIA_API_KEY), then Groq's free plan (GROQ_API_KEY). Why those models were
+picked is written in idea_council/config.py.
 GUEST_BASE_URL, GUEST_API_KEY and GUEST_MODELS point it at any other
 OpenAI-compatible endpoint. An NVIDIA or Groq key is only ever sent to its own host.
 
@@ -34,7 +34,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-# Keep in step with idea_council/config.py GUEST_PROVIDERS (a test compares them).
+# This file repeats the endpoint, key and waiting rules of idea_council (config.py, guest.py) on purpose:
+# it has to run without an install. Change both; a test compares them.
 PROVIDERS = (
     (
         "https://integrate.api.nvidia.com/v1",
